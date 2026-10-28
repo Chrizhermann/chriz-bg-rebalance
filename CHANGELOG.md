@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Add Druid weapons (410) for BG2:EE and EET: druids and every druid kit may
+  use axes and short bows and become Proficient in them; fighter/druids may
+  also use long bows and specialize in all three. Higher limits set by other
+  mods stay.
+  - With Artisan's Kitpack it adds the class grants to the Kitpack's EEex
+    weapon permissions (`C0PR#CL`); without it, it lifts the druid and
+    fighter/druid restrictions from the matching items.
+  - The English druid and fighter/druid descriptions name the new weapons.
+
+- Add Alaghor weapons (411) for Yeslick NPC's Alaghor of Clangeddin kit: the
+  cleric weapons plus axes, with the fighter/cleric limits, instead of the
+  kit's thief-like weapon list. Pips already spent stay. Needs Artisan's
+  Kitpack's permission system, which allows axes for this kit alone; without
+  it the component is skipped.
+
 - Add Time Stop and Haste effect clocks (360), an EEex component for BG2:EE /
   EET 2.7.3.0 (64-bit). In a Time Stop the frozen creatures' spell and item
   durations, delayed effects, poison, disease, regeneration and repeated
