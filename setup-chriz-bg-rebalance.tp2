@@ -1550,6 +1550,11 @@ REQUIRE_PREDICATE (GAME_IS ~bg2ee eet~) @9220
 INCLUDE ~chriz-bg-rebalance/lib/sr_bracers.tpa~
 LAF cbr_apply_sr_bracers END
 
+BEGIN @221 DESIGNATED 221 GROUP @1200 LABEL ~cbr_wish_and_items_improved_haste~
+REQUIRE_PREDICATE (GAME_IS ~bg2ee eet~) @9223
+INCLUDE ~chriz-bg-rebalance/lib/wish_and_items_improved_haste.tpa~
+LAF cbr_apply_wish_and_items_improved_haste END
+
 BEGIN @320 DESIGNATED 320 GROUP @1300 LABEL ~cbr_damageable_combat_clouds~
 REQUIRE_PREDICATE (GAME_IS ~bg2ee eet~) @9320
 INCLUDE ~chriz-bg-rebalance/lib/cloud_forms.tpa~
@@ -1589,3 +1594,16 @@ REQUIRE_PREDICATE (FILE_EXISTS_IN_GAME ~M___EEex.lua~) @9371
 REQUIRE_PREDICATE NOT (MOD_IS_INSTALLED ~cbr_round_clock/setup-cbr_round_clock.tp2~ 361) @9376
 LAF cbr_install_round_clock_component END
 PRINT @9375
+
+BEGIN @370 DESIGNATED 370 GROUP @1300 LABEL ~cbr_challenge_mode_runtime~
+REQUIRE_PREDICATE (GAME_IS ~bgee bg2ee eet~) @9380
+REQUIRE_PREDICATE (FILE_EXISTS_IN_GAME ~M___EEex.lua~) @9381
+INCLUDE ~chriz-bg-rebalance/lib/challenge_mode_runtime.tpa~
+LAF cbr_install_challenge_mode_runtime END
+PRINT @9382
+
+BEGIN @371 DESIGNATED 371 GROUP @1300 LABEL ~cbr_challenge_arrows_scarcity~
+REQUIRE_PREDICATE (GAME_IS ~bgee bg2ee eet~) @9390
+INCLUDE ~chriz-bg-rebalance/lib/challenge_arrows_scarcity.tpa~
+LAF cbr_install_challenge_arrows_scarcity END
+PRINT @9391

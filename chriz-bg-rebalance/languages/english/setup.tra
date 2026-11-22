@@ -360,3 +360,15 @@ Allies receive the tide as a bonus while enemies suffer an equal penalty for 5 r
 @9374 = ~Round Clock could not find Baldur.exe, BaldurII.exe, icewind.exe or SiegeOfDragonspear.exe in the game folder.~
 @9375 = ~Round Clock installed. Start the game through InfinityLoader and check the log for [CBR Round Clock].~
 @9376 = ~Round Clock is already installed by the other CBR installer. Choose either BG Rebalance component 361 or the standalone Round Clock package.~
+
+@221 = ~Improved Haste gaps closed: Wish options, Ring of Gaxx, and all Improved Haste items use non-doubling haste (+1 APR) without party AoE leaks~
+@9223 = ~This component supports BG2:EE or EET only.~
+
+@370 = ~Challenge Mode runtime rules: live-toggleable EEex Challenge Mode tab, wand/trap/Skull Trap/Wish/Time Stop/combat-reform enforcement, and run-purity tracking (EEex, BG:EE / SoD / BG2:EE / EET 2.7.3.0)~
+@9380 = ~Challenge Mode runtime supports BG:EE, Siege of Dragonspear, BG2:EE or EET.~
+@9381 = ~Challenge Mode runtime requires EEex. Install EEex before this component.~
+@9382 = ~Challenge Mode runtime installed. Toggle rules at any time in Options -> EEex Options -> Challenge Mode.~
+
+@371 = ~Challenge Mode arrow scarcity: remove Arrows of Detonation and restrict Arrows of Dispelling to 2 in BG1 and 10 in BG2/ToB~
+@9390 = ~Challenge Mode arrow scarcity supports BG:EE, Siege of Dragonspear, BG2:EE or EET.~
+@9391 = ~Challenge Mode arrow scarcity installed: Arrows of Detonation removed from shops/drops and replaced in chests; Arrows of Dispelling capped to curated chests.~

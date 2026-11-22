@@ -1,0 +1,141 @@
+// Component 371: Challenge Mode arrow scarcity (Rules #4 and #9).
+// - Removes AROW07 (Arrows of Dispelling) & AROW06 (Arrows of Detonation) from all stores.
+// - Marks enemy/NPC CRE stacks of AROW07 & AROW06 UNDROPPABLE | UNSTEALABLE (0x0a)
+//   while leaving PCs / joinable companions untouched.
+// - Replaces AROW06 in all ARE containers with AROW08 (Arrow of Fire).
+// - Restricts AROW07 in ARE containers to curated chests:
+//   2 in BG1 (BG0511 / AR0511 Durlag's Tower Warders) and 10 in BG2+ToB
+//   (AR1516 Spellhold: 5, AR3016 Watcher's Keep: 5); replaces all other
+//   placed AROW07 stacks with AROW02 (or AROW11 for overflow in BG2/ToB).
+
+DEFINE_ACTION_FUNCTION cbr_install_challenge_arrows_scarcity
+BEGIN
+  OUTER_SPRINT cbr_cas_bg2_fallback ~AROW02~
+  ACTION_IF FILE_EXISTS_IN_GAME ~AROW11.ITM~ BEGIN
+    OUTER_SPRINT cbr_cas_bg2_fallback ~AROW11~
+  END
+  OUTER_SPRINT cbr_cas_fire_fallback ~AROW02~
+  ACTION_IF FILE_EXISTS_IN_GAME ~AROW08.ITM~ BEGIN
+    OUTER_SPRINT cbr_cas_fire_fallback ~AROW08~
+  END
+
+  // 1. Stores: remove AROW07 and AROW06 cleanly and keep trailing table offsets valid.
+  OUTER_SET cbr_cas_sto_count = 0
+  COPY_EXISTING_REGEXP GLOB ~^.+\.sto$~ ~override~
+    PATCH_IF BUFFER_LENGTH >= 0x9c BEGIN
+      READ_ASCII 0 cb_sig (8)
+      PATCH_IF ~%cb_sig%~ STRING_EQUAL ~STORV1.0~ BEGIN
+        READ_LONG 0x34 cb_sale_off
+        READ_LONG 0x38 cb_sale_cnt
+        PATCH_IF cb_sale_cnt > 0 AND cb_sale_off >= 0x9c
+          AND cb_sale_off + cb_sale_cnt * 28 <= BUFFER_LENGTH BEGIN
+          SET cb_removed = 0
+          FOR (cb_i = cb_sale_cnt - 1; cb_i >= 0; --cb_i) BEGIN
+            SET cb_entry = cb_sale_off + cb_i * 28
+            READ_ASCII cb_entry cb_res (8) NULL
+            PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~AROW07~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~AROW06~ BEGIN
+              DELETE_BYTES cb_entry 28
+              SET cb_removed += 1
+            END
+          END
+          PATCH_IF cb_removed > 0 BEGIN
+            SET cb_delta = cb_removed * 28
+            WRITE_LONG 0x38 (cb_sale_cnt - cb_removed)
+            PATCH_FOR_EACH cb_field IN 0x2c 0x4c 0x70 BEGIN
+              READ_LONG cb_field cb_off
+              PATCH_IF cb_off > cb_sale_off BEGIN
+                WRITE_LONG cb_field (cb_off - cb_delta)
+              END
+            END
+            SET cbr_cas_sto_count += 1
+          END
+        END
+      END
+    END
+  BUT_ONLY
+
+  // 2. Creatures: enemy/neutral archers still shoot their arrows, but cannot drop or be pickpocketed for them.
+  OUTER_SET cbr_cas_cre_count = 0
+  COPY_EXISTING_REGEXP GLOB ~^.+\.cre$~ ~override~
+    PATCH_IF BUFFER_LENGTH >= 0x2d4 BEGIN
+      READ_ASCII 0 cb_sig (8)
+      READ_BYTE 0x270 cb_ea
+      PATCH_IF ~%cb_sig%~ STRING_EQUAL ~CRE V1.0~ AND cb_ea >= 31 BEGIN
+        READ_LONG 0x2bc cb_items_off
+        READ_LONG 0x2c0 cb_items_cnt
+        PATCH_IF cb_items_cnt > 0 AND cb_items_off >= 0x2d4
+          AND cb_items_off + cb_items_cnt * 20 <= BUFFER_LENGTH BEGIN
+          SET cb_touched = 0
+          FOR (cb_i = 0; cb_i < cb_items_cnt; ++cb_i) BEGIN
+            SET cb_entry = cb_items_off + cb_i * 20
+            READ_ASCII cb_entry cb_res (8) NULL
+            PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~AROW07~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~AROW06~ BEGIN
+              READ_LONG (cb_entry + 16) cb_flags
+              SET cb_new_flags = cb_flags BOR 0x0a // UNSTEALABLE (0x02) | UNDROPPABLE (0x08)
+              PATCH_IF cb_new_flags != cb_flags BEGIN
+                WRITE_LONG (cb_entry + 16) cb_new_flags
+                SET cb_touched = 1
+              END
+            END
+          END
+          PATCH_IF cb_touched BEGIN SET cbr_cas_cre_count += 1 END
+        END
+      END
+    END
+  BUT_ONLY
+
+  // 3. Areas: replace AROW06 -> AROW08 and enforce strict AROW07 chest caps.
+  OUTER_SET cbr_cas_are_count = 0
+  COPY_EXISTING_REGEXP GLOB ~^.+\.are$~ ~override~
+    PATCH_IF BUFFER_LENGTH >= 0x11c BEGIN
+      READ_ASCII 0 cb_sig (8)
+      PATCH_IF ~%cb_sig%~ STRING_EQUAL ~AREAV1.0~ BEGIN
+        READ_SHORT 0x76 cb_items_cnt
+        READ_LONG 0x78 cb_items_off
+        PATCH_IF cb_items_cnt > 0 AND cb_items_off >= 0x11c
+          AND cb_items_off + cb_items_cnt * 20 <= BUFFER_LENGTH BEGIN
+          SET cb_cap = 0
+          SPRINT cb_disp_fallback ~AROW02~
+          PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~BG0511~
+            OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~AR0511~ BEGIN
+            SET cb_cap = 2
+          END ELSE PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~AR1516~
+            OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~AR3016~ BEGIN
+            SET cb_cap = 5
+            SPRINT cb_disp_fallback ~%cbr_cas_bg2_fallback%~
+          END
+          SET cb_kept = 0
+          SET cb_touched = 0
+          FOR (cb_i = 0; cb_i < cb_items_cnt; ++cb_i) BEGIN
+            SET cb_entry = cb_items_off + cb_i * 20
+            READ_ASCII cb_entry cb_res (8) NULL
+            PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~AROW06~ BEGIN
+              WRITE_ASCIIE cb_entry ~%cbr_cas_fire_fallback%~ #8
+              SET cb_touched = 1
+            END ELSE PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~AROW07~ BEGIN
+              READ_SHORT (cb_entry + 10) cb_qty
+              SET cb_eff_qty = (cb_qty > 0 ? cb_qty : 1)
+              PATCH_IF cb_kept < cb_cap BEGIN
+                SET cb_remain = cb_cap - cb_kept
+                SET cb_allow = (cb_remain < cb_eff_qty ? cb_remain : cb_eff_qty)
+                PATCH_IF cb_allow != cb_qty BEGIN
+                  WRITE_SHORT (cb_entry + 10) cb_allow
+                  SET cb_touched = 1
+                END
+                SET cb_kept += cb_allow
+              END ELSE BEGIN
+                WRITE_ASCIIE cb_entry ~%cb_disp_fallback%~ #8
+                SET cb_touched = 1
+              END
+            END
+          END
+          PATCH_IF cb_touched BEGIN SET cbr_cas_are_count += 1 END
+        END
+      END
+    END
+  BUT_ONLY
+
+  PRINT ~Challenge arrow scarcity patched %cbr_cas_sto_count% stores, %cbr_cas_cre_count% creatures, and %cbr_cas_are_count% areas.~
+END

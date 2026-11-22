@@ -1,0 +1,645 @@
+// Challenge Mode / Rule #8: close all remaining Improved Haste exploits.
+// Covers RING39 (Ring of Gaxx), BRAC16 (if 220 was skipped), AMUL26, CLCK31,
+// BOW20, BOW21 (self-only non-doubling helper instead of vanilla op16 or AoE
+// SPWI613), and SPWISH36 / SPWISH37 / SPWISH40 (Wish Improved Haste -> +1 APR).
+
+INCLUDE ~chriz-bg-rebalance/lib/sr_bracers.tpa~
+
+<<<<<<<< .../cbrih-blank.spl
+>>>>>>>>
+
+// Resolve standard WIZARD_IMPROVED_HASTE / WIZARD_HASTE resrefs with safe
+// fallbacks so minimal synthetic test fixtures still work without SPELL.IDS.
+DEFINE_ACTION_FUNCTION cbrih_resolve_haste_spells
+  RET ih_res haste_res
+BEGIN
+  OUTER_SPRINT ih_res ~SPWI613~
+  OUTER_SPRINT haste_res ~SPWI305~
+  ACTION_IF FILE_EXISTS_IN_GAME ~SPELL.IDS~ BEGIN
+    OUTER_SET ih_id = IDS_OF_SYMBOL (~spell~ ~WIZARD_IMPROVED_HASTE~)
+    OUTER_SET haste_id = IDS_OF_SYMBOL (~spell~ ~WIZARD_HASTE~)
+    ACTION_IF ih_id >= 2000 BEGIN
+      OUTER_SET n = ih_id - 2000
+      ACTION_IF n < 10 BEGIN
+        OUTER_SPRINT ih_res ~SPWI00%n%~
+      END ELSE ACTION_IF n < 100 BEGIN
+        OUTER_SPRINT ih_res ~SPWI0%n%~
+      END ELSE BEGIN
+        OUTER_SPRINT ih_res ~SPWI%n%~
+      END
+    END
+    ACTION_IF haste_id >= 2000 BEGIN
+      OUTER_SET n = haste_id - 2000
+      ACTION_IF n < 10 BEGIN
+        OUTER_SPRINT haste_res ~SPWI00%n%~
+      END ELSE ACTION_IF n < 100 BEGIN
+        OUTER_SPRINT haste_res ~SPWI0%n%~
+      END ELSE BEGIN
+        OUTER_SPRINT haste_res ~SPWI%n%~
+      END
+    END
+  END
+END
+
+// Append / normalize op206 non-stacking guards listed in array $cbrih_guards,
+// placing every external guard before %SOURCE_RES%'s own self-protection.
+DEFINE_PATCH_FUNCTION cbrih_sync_spell_guards
+  INT_VAR duration = 60
+          target_mode = 2
+          power_level = 6
+          resist_dispel = 3
+  STR_VAR guard_prefix = ~~
+BEGIN
+  SET cb_stride = 40 LPM cbrsb_read
+  PATCH_IF cb_readable BEGIN
+    LPM cbrsb_ensure_ability
+    FOR (cb_a = 0; cb_a < cb_na; ++cb_a) BEGIN
+      SPRINT cb_old $cb_effects(~%cb_a%~)
+      SET cb_eff_dur = duration
+      SET cb_eff_tgt = (target_mode > 0 ? target_mode : 2)
+      SET cb_eff_pw = power_level
+      SET cb_eff_rd = resist_dispel
+      PATCH_CLEAR_ARRAY cb_seen
+      SPRINT cb_self ~%SOURCE_RES%~ TO_UPPER cb_self
+      SPRINT cb_before_self ~~
+      SPRINT cb_self_records ~~
+      INNER_PATCH ~%cb_old%~ BEGIN
+        FOR (cb_at = 0; cb_at < BUFFER_LENGTH; cb_at += 48) BEGIN
+          READ_SHORT cb_at cb_op
+          READ_BYTE (cb_at + 2) cb_t READ_BYTE (cb_at + 3) cb_pw
+          READ_BYTE (cb_at + 13) cb_rd READ_LONG (cb_at + 14) cb_d
+          READ_ASCII (cb_at + 20) cb_res (8) NULL
+          READ_ASCII cb_at cb_rec (48)
+          PATCH_IF cb_op = 1 OR cb_op = 16 OR cb_op = 317 BEGIN
+            PATCH_IF cb_d > 0 BEGIN SET cb_eff_dur = cb_d END
+            PATCH_IF target_mode = 0 BEGIN SET cb_eff_tgt = cb_t END
+            SET cb_eff_pw = cb_pw
+            SET cb_eff_rd = cb_rd
+          END
+          PATCH_IF cb_op = 206 BEGIN
+            SPRINT cb_key ~%cb_res%~ TO_UPPER cb_key
+            SET $cb_seen(~%cb_key%~) = 1
+            PATCH_IF ~%cb_key%~ STRING_EQUAL_CASE ~%cb_self%~ BEGIN
+              INNER_PATCH_SAVE cb_self_records ~%cb_self_records%~ BEGIN
+                SET cb_p = BUFFER_LENGTH INSERT_BYTES cb_p 48 WRITE_ASCIIE cb_p ~%cb_rec%~ (48)
+              END
+            END ELSE BEGIN
+              INNER_PATCH_SAVE cb_before_self ~%cb_before_self%~ BEGIN
+                SET cb_p = BUFFER_LENGTH INSERT_BYTES cb_p 48 WRITE_ASCIIE cb_p ~%cb_rec%~ (48)
+              END
+            END
+          END ELSE BEGIN
+            INNER_PATCH_SAVE cb_before_self ~%cb_before_self%~ BEGIN
+              SET cb_p = BUFFER_LENGTH INSERT_BYTES cb_p 48 WRITE_ASCIIE cb_p ~%cb_rec%~ (48)
+            END
+          END
+        END
+      END
+      PATCH_PHP_EACH cbrih_guards AS cb_guard => cb_unused BEGIN
+        SPRINT cb_gk ~%cb_guard%~ TO_UPPER cb_gk
+        PATCH_IF NOT (~%cb_gk%~ STRING_EQUAL_CASE ~%cb_self%~)
+          AND NOT VARIABLE_IS_SET $cb_seen(~%cb_gk%~) BEGIN
+          SET $cb_seen(~%cb_gk%~) = 1
+          INNER_PATCH_SAVE cb_before_self ~%cb_before_self%~ BEGIN
+            SET cb_p = BUFFER_LENGTH INSERT_BYTES cb_p 48
+            WRITE_SHORT cb_p 206 WRITE_BYTE (cb_p + 2) cb_eff_tgt
+            WRITE_BYTE (cb_p + 3) cb_eff_pw WRITE_BYTE (cb_p + 12) 0
+            WRITE_BYTE (cb_p + 13) cb_eff_rd WRITE_LONG (cb_p + 14) cb_eff_dur
+            WRITE_BYTE (cb_p + 18) 100 WRITE_ASCIIE (cb_p + 20) ~%cb_gk%~ #8
+          END
+        END
+      END
+      INNER_PATCH_SAVE cb_out ~%cb_before_self%~ BEGIN
+        SET cb_self_len = STRING_LENGTH ~%cb_self_records%~
+        PATCH_IF cb_self_len > 0 BEGIN
+          SET cb_p = BUFFER_LENGTH INSERT_BYTES cb_p cb_self_len
+          WRITE_ASCIIE cb_p ~%cb_self_records%~ (cb_self_len)
+        END
+      END
+      SPRINT $cb_effects(~%cb_a%~) ~%cb_out%~
+    END
+    LPM cbrsb_write
+  END
+END
+
+// Build a self-only +1 APR helper spell (e.g. CBRIHG 10s, CBRIHS 138s) either by
+// adapting the installed WIZARD_IMPROVED_HASTE donor or synthesizing cleanly.
+DEFINE_ACTION_FUNCTION cbrih_build_self_helper
+  INT_VAR duration = 138
+  STR_VAR helper_res = ~CBRIHS~
+          donor = ~SPWI613~
+BEGIN
+  ACTION_TO_UPPER helper_res
+  ACTION_IF FILE_EXISTS_IN_GAME ~%donor%.SPL~ BEGIN
+    COPY_EXISTING ~%donor%.SPL~ ~override/%helper_res%.SPL~
+      SET cb_stride = 40 LPM cbrsb_read
+      PATCH_IF cb_readable BEGIN
+        LPM cbrsb_ensure_ability
+        SPRINT cb_old $cb_effects(~0~)
+        SET cb_spell_duration = duration
+        SET cb_apr_found = 0
+        SET cb_has_move = 0
+        SET cb_has_icon = 0
+        INNER_PATCH_SAVE cb_apr ~~ BEGIN
+          INSERT_BYTES 0 48 WRITE_BYTE 3 6 WRITE_BYTE 13 3 WRITE_BYTE 18 100
+        END
+        INNER_PATCH ~%cb_old%~ BEGIN
+          FOR (cb_at = 0; cb_at < BUFFER_LENGTH; cb_at += 48) BEGIN
+            READ_SHORT cb_at cb_op
+            PATCH_IF NOT cb_apr_found AND (cb_op = 1 OR cb_op = 16 OR cb_op = 317) BEGIN
+              READ_ASCII cb_at cb_apr (48) READ_LONG (cb_at + 14) cb_spell_duration
+              SET cb_apr_found = 1
+            END
+            PATCH_IF cb_op = 176 OR cb_op = 126 BEGIN SET cb_has_move = 1 END
+            PATCH_IF cb_op = 142 BEGIN SET cb_has_icon = 1 END
+          END
+        END
+        INNER_PATCH_SAVE cb_apr ~%cb_apr%~ BEGIN
+          WRITE_SHORT 0 1 WRITE_BYTE 2 1 WRITE_LONG 4 1 WRITE_LONG 8 0
+          WRITE_BYTE 12 0 WRITE_LONG 14 duration
+        END
+        SPRINT cb_out ~~ SET cb_apr_written = 0
+        PATCH_CLEAR_ARRAY cb_guards_written
+        INNER_PATCH ~%cb_old%~ BEGIN SET cb_n = BUFFER_LENGTH / 48 END
+        FOR (cb_k = 0; cb_k <= cb_n; ++cb_k) BEGIN
+          SET cb_op = 0 - 1 SPRINT cb_res ~~
+          PATCH_IF cb_k < cb_n BEGIN
+            INNER_PATCH ~%cb_old%~ BEGIN
+              SET cb_at = cb_k * 48
+              READ_SHORT cb_at cb_op READ_ASCII (cb_at + 20) cb_res (8) NULL
+              READ_ASCII cb_at cb_record (48)
+            END
+          END
+          SET cb_is_apr = cb_op = 1 OR cb_op = 16 OR cb_op = 317
+          PATCH_IF NOT cb_apr_written AND (cb_is_apr OR cb_k = cb_n) BEGIN
+            INNER_PATCH_SAVE cb_out ~%cb_out%~ BEGIN
+              SET cb_at = BUFFER_LENGTH INSERT_BYTES cb_at 48 WRITE_ASCIIE cb_at ~%cb_apr%~ (48)
+            END
+            PATCH_IF NOT cb_has_move BEGIN
+              INNER_PATCH_SAVE cb_out ~%cb_out%~ BEGIN
+                SET cb_at = BUFFER_LENGTH INSERT_BYTES cb_at 48
+                WRITE_SHORT cb_at 176 WRITE_BYTE (cb_at + 2) 1 WRITE_BYTE (cb_at + 3) 6
+                WRITE_LONG (cb_at + 4) 6 WRITE_LONG (cb_at + 8) 0 WRITE_BYTE (cb_at + 12) 0
+                WRITE_BYTE (cb_at + 13) 3 WRITE_LONG (cb_at + 14) duration WRITE_BYTE (cb_at + 18) 100
+              END
+              SET cb_has_move = 1
+            END
+            PATCH_IF NOT cb_has_icon BEGIN
+              INNER_PATCH_SAVE cb_out ~%cb_out%~ BEGIN
+                SET cb_at = BUFFER_LENGTH INSERT_BYTES cb_at 48
+                WRITE_SHORT cb_at 142 WRITE_BYTE (cb_at + 2) 1 WRITE_BYTE (cb_at + 3) 6
+                WRITE_LONG (cb_at + 4) 0 WRITE_LONG (cb_at + 8) 110 WRITE_BYTE (cb_at + 12) 0
+                WRITE_BYTE (cb_at + 13) 3 WRITE_LONG (cb_at + 14) duration WRITE_BYTE (cb_at + 18) 100
+              END
+              SET cb_has_icon = 1
+            END
+            SET cb_apr_written = 1
+          END
+          PATCH_IF cb_k < cb_n AND NOT cb_is_apr
+            AND NOT (cb_op = 206 AND (~%cb_res%~ STRING_EQUAL_CASE ~CBRBIH~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~CBRIHG~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~CBRIHS~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~%helper_res%~)) BEGIN
+            INNER_PATCH_SAVE cb_record ~%cb_record%~ BEGIN
+              READ_BYTE 2 cb_target READ_BYTE 12 cb_timing READ_LONG 14 cb_duration
+              PATCH_IF cb_target > 1 BEGIN WRITE_BYTE 2 1 END
+              PATCH_IF (cb_timing = 0 OR cb_timing = 4) AND cb_duration = cb_spell_duration BEGIN WRITE_LONG 14 duration END
+              PATCH_IF cb_op = 321 AND ~%cb_res%~ STRING_EQUAL_CASE ~%donor%~ BEGIN WRITE_ASCIIE 20 ~%helper_res%~ #8 END
+            END
+            SET cb_keep = 1
+            PATCH_IF cb_op = 206 BEGIN
+              SPRINT cb_key ~%cb_res%~ TO_UPPER cb_key
+              PATCH_IF VARIABLE_IS_SET $cbrih_guards(~%cb_key%~) BEGIN
+                SET cb_keep = NOT VARIABLE_IS_SET $cb_guards_written(~%cb_key%~)
+                INNER_PATCH_SAVE cb_record ~%cb_record%~ BEGIN
+                  WRITE_BYTE 2 1 WRITE_LONG 4 0 WRITE_LONG 8 0 WRITE_BYTE 12 0
+                  WRITE_LONG 14 duration WRITE_BYTE 18 100 WRITE_BYTE 19 0
+                  WRITE_LONG 36 0 WRITE_LONG 40 0
+                END
+              END
+              SET $cb_guards_written(~%cb_key%~) = 1
+            END
+            PATCH_IF cb_keep BEGIN
+              INNER_PATCH_SAVE cb_out ~%cb_out%~ BEGIN
+                SET cb_at = BUFFER_LENGTH INSERT_BYTES cb_at 48 WRITE_ASCIIE cb_at ~%cb_record%~ (48)
+              END
+            END
+          END
+        END
+        PATCH_PHP_EACH cbrih_guards AS cb_guard => cb_unused BEGIN
+          SPRINT cb_gk ~%cb_guard%~ TO_UPPER cb_gk
+          PATCH_IF NOT (~%cb_gk%~ STRING_EQUAL_CASE ~%helper_res%~)
+            AND NOT VARIABLE_IS_SET $cb_guards_written(~%cb_gk%~) BEGIN
+            INNER_PATCH_SAVE cb_out ~%cb_out%~ BEGIN
+              SET cb_at = BUFFER_LENGTH INSERT_BYTES cb_at 48
+              WRITE_SHORT cb_at 206 WRITE_BYTE (cb_at + 2) 1 WRITE_BYTE (cb_at + 3) 6
+              WRITE_BYTE (cb_at + 13) 3 WRITE_LONG (cb_at + 14) duration WRITE_BYTE (cb_at + 18) 100
+              WRITE_ASCIIE (cb_at + 20) ~%cb_gk%~ #8
+            END
+          END
+        END
+        INNER_PATCH_SAVE cb_out ~%cb_out%~ BEGIN
+          SET cb_at = BUFFER_LENGTH INSERT_BYTES cb_at 48
+          WRITE_SHORT cb_at 206 WRITE_BYTE (cb_at + 2) 1 WRITE_BYTE (cb_at + 3) 6
+          WRITE_BYTE (cb_at + 13) 3 WRITE_LONG (cb_at + 14) duration WRITE_BYTE (cb_at + 18) 100
+          WRITE_ASCIIE (cb_at + 20) ~%helper_res%~ #8
+        END
+        SPRINT $cb_effects(~0~) ~%cb_out%~
+        SPRINT cb_raw $cb_headers(~0~)
+        INNER_PATCH_SAVE $cb_headers(~0~) ~%cb_raw%~ BEGIN
+          WRITE_BYTE 12 5 WRITE_BYTE 13 1 WRITE_SHORT 14 0 WRITE_SHORT 16 0
+          WRITE_SHORT 18 0 WRITE_SHORT 38 1
+        END
+        SET cb_na = 1 LPM cbrsb_write
+      END
+  END ELSE BEGIN
+    // Minimal clean spell when donor is absent in a unit-test fixture.
+    COPY ~.../cbrih-blank.spl~ ~override/%helper_res%.SPL~
+      INSERT_BYTES 0 0x72
+      WRITE_ASCII 0 ~SPL V1  ~ #8
+      WRITE_SHORT 0x1c 1 WRITE_LONG 0x34 6
+      WRITE_LONG 0x64 0x72 WRITE_SHORT 0x68 0 WRITE_LONG 0x6a 0x72
+      SET cb_stride = 40 LPM cbrsb_read
+      LPM cbrsb_ensure_ability
+      SPRINT cb_out ~~
+      INNER_PATCH_SAVE cb_out ~~ BEGIN
+        // op176 +6 movement rate
+        SET cb_at = BUFFER_LENGTH INSERT_BYTES cb_at 48
+        WRITE_SHORT cb_at 176 WRITE_BYTE (cb_at + 2) 1 WRITE_BYTE (cb_at + 3) 6
+        WRITE_LONG (cb_at + 4) 6 WRITE_BYTE (cb_at + 13) 3 WRITE_LONG (cb_at + 14) duration WRITE_BYTE (cb_at + 18) 100
+        // op1 +1 APR additive
+        SET cb_at = BUFFER_LENGTH INSERT_BYTES cb_at 48
+        WRITE_SHORT cb_at 1 WRITE_BYTE (cb_at + 2) 1 WRITE_BYTE (cb_at + 3) 6
+        WRITE_LONG (cb_at + 4) 1 WRITE_BYTE (cb_at + 13) 3 WRITE_LONG (cb_at + 14) duration WRITE_BYTE (cb_at + 18) 100
+        // op101 Slow immunity
+        SET cb_at = BUFFER_LENGTH INSERT_BYTES cb_at 48
+        WRITE_SHORT cb_at 101 WRITE_BYTE (cb_at + 2) 1 WRITE_BYTE (cb_at + 3) 6
+        WRITE_LONG (cb_at + 8) 40 WRITE_BYTE (cb_at + 13) 3 WRITE_LONG (cb_at + 14) duration WRITE_BYTE (cb_at + 18) 100
+        // op142 Improved Haste icon
+        SET cb_at = BUFFER_LENGTH INSERT_BYTES cb_at 48
+        WRITE_SHORT cb_at 142 WRITE_BYTE (cb_at + 2) 1 WRITE_BYTE (cb_at + 3) 6
+        WRITE_LONG (cb_at + 8) 110 WRITE_BYTE (cb_at + 13) 3 WRITE_LONG (cb_at + 14) duration WRITE_BYTE (cb_at + 18) 100
+      END
+      PATCH_PHP_EACH cbrih_guards AS cb_guard => cb_unused BEGIN
+        SPRINT cb_gk ~%cb_guard%~ TO_UPPER cb_gk
+        PATCH_IF NOT (~%cb_gk%~ STRING_EQUAL_CASE ~%helper_res%~) BEGIN
+          INNER_PATCH_SAVE cb_out ~%cb_out%~ BEGIN
+            SET cb_at = BUFFER_LENGTH INSERT_BYTES cb_at 48
+            WRITE_SHORT cb_at 206 WRITE_BYTE (cb_at + 2) 1 WRITE_BYTE (cb_at + 3) 6
+            WRITE_BYTE (cb_at + 13) 3 WRITE_LONG (cb_at + 14) duration WRITE_BYTE (cb_at + 18) 100
+            WRITE_ASCIIE (cb_at + 20) ~%cb_gk%~ #8
+          END
+        END
+      END
+      INNER_PATCH_SAVE cb_out ~%cb_out%~ BEGIN
+        SET cb_at = BUFFER_LENGTH INSERT_BYTES cb_at 48
+        WRITE_SHORT cb_at 206 WRITE_BYTE (cb_at + 2) 1 WRITE_BYTE (cb_at + 3) 6
+        WRITE_BYTE (cb_at + 13) 3 WRITE_LONG (cb_at + 14) duration WRITE_BYTE (cb_at + 18) 100
+        WRITE_ASCIIE (cb_at + 20) ~%helper_res%~ #8
+      END
+      SPRINT $cb_effects(~0~) ~%cb_out%~
+      SPRINT cb_raw $cb_headers(~0~)
+      INNER_PATCH_SAVE $cb_headers(~0~) ~%cb_raw%~ BEGIN
+        WRITE_BYTE 12 5 WRITE_BYTE 13 1 WRITE_SHORT 14 0 WRITE_SHORT 16 0
+        WRITE_SHORT 18 0 WRITE_SHORT 38 1
+      END
+      SET cb_na = 1 LPM cbrsb_write
+  END
+END
+
+// Patch ONLY the Haste / Improved Haste ability on an item, leaving other
+// abilities (e.g. RING39 invisibility, CLCK31 SPWI405, BOW20/21 ranged) and
+// all equipped effects completely untouched.
+DEFINE_PATCH_FUNCTION cbrih_patch_item_haste_ability
+  STR_VAR helper_res = ~CBRIHS~
+          ih_spell = ~SPWI613~
+  RET patched
+BEGIN
+  SET patched = 0
+  SET cb_stride = 56 LPM cbrsb_read
+  PATCH_IF cb_readable BEGIN
+    FOR (cb_a = 0; cb_a < cb_na; ++cb_a) BEGIN
+      SPRINT cb_old $cb_effects(~%cb_a%~)
+      SET cb_is_haste_ab = 0
+      SET cb_has_call = 0
+      INNER_PATCH_SAVE cb_call ~~ BEGIN
+        INSERT_BYTES 0 48 WRITE_BYTE 3 6 WRITE_BYTE 18 100
+      END
+      INNER_PATCH ~%cb_old%~ BEGIN
+        FOR (cb_at = 0; cb_at < BUFFER_LENGTH; cb_at += 48) BEGIN
+          READ_SHORT cb_at cb_op READ_ASCII (cb_at + 20) cb_res (8) NULL
+          PATCH_IF cb_op = 16 OR cb_op = 317
+            OR (cb_op = 146 AND (
+              ~%cb_res%~ STRING_EQUAL_CASE ~%ih_spell%~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~SPWI613~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~CBRBIH~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~CBRIHG~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~CBRIHS~
+            )) BEGIN
+            SET cb_is_haste_ab = 1
+            PATCH_IF NOT cb_has_call BEGIN
+              READ_ASCII cb_at cb_call (48)
+              SET cb_has_call = 1
+            END
+          END
+        END
+      END
+      PATCH_IF cb_is_haste_ab BEGIN
+        SET patched = 1
+        INNER_PATCH_SAVE cb_call ~%cb_call%~ BEGIN
+          READ_BYTE 3 cb_power READ_BYTE 18 cb_p1 READ_BYTE 19 cb_p2
+          READ_LONG 36 cb_save READ_LONG 40 cb_bonus
+          FOR (cb_at = 0; cb_at < 48; cb_at += 4) BEGIN WRITE_LONG cb_at 0 END
+          WRITE_SHORT 0 146 WRITE_BYTE 2 1 WRITE_BYTE 3 cb_power WRITE_LONG 8 1
+          WRITE_BYTE 12 1 WRITE_BYTE 13 3 WRITE_BYTE 18 (cb_p1 > 0 ? cb_p1 : 100) WRITE_BYTE 19 cb_p2
+          WRITE_ASCIIE 20 ~%helper_res%~ #8 WRITE_LONG 36 cb_save WRITE_LONG 40 cb_bonus
+        END
+        SPRINT cb_out ~~ SET cb_written = 0
+        INNER_PATCH ~%cb_old%~ BEGIN SET cb_n = BUFFER_LENGTH / 48 END
+        FOR (cb_k = 0; cb_k <= cb_n; ++cb_k) BEGIN
+          SET cb_op = 0 - 1 SPRINT cb_res ~~
+          PATCH_IF cb_k < cb_n BEGIN
+            INNER_PATCH ~%cb_old%~ BEGIN
+              SET cb_at = cb_k * 48
+              READ_SHORT cb_at cb_op READ_ASCII (cb_at + 20) cb_res (8) NULL
+              READ_ASCII cb_at cb_record (48)
+            END
+          END
+          SET cb_replace = cb_op = 16 OR cb_op = 317
+            OR (cb_op = 146 AND (
+              ~%cb_res%~ STRING_EQUAL_CASE ~%ih_spell%~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~SPWI613~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~CBRBIH~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~CBRIHG~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~CBRIHS~
+            ))
+          PATCH_IF NOT cb_written AND (cb_replace OR cb_k = cb_n) BEGIN
+            INNER_PATCH_SAVE cb_out ~%cb_out%~ BEGIN
+              SET cb_at = BUFFER_LENGTH INSERT_BYTES cb_at 48 WRITE_ASCIIE cb_at ~%cb_call%~ (48)
+            END
+            SET cb_written = 1
+          END
+          SET cb_presentation = cb_op = 61 OR cb_op = 139 OR cb_op = 141
+            OR cb_op = 142 OR cb_op = 174 OR cb_op = 221
+          PATCH_IF cb_k < cb_n AND NOT cb_replace AND NOT cb_presentation BEGIN
+            INNER_PATCH_SAVE cb_out ~%cb_out%~ BEGIN
+              SET cb_at = BUFFER_LENGTH INSERT_BYTES cb_at 48 WRITE_ASCIIE cb_at ~%cb_record%~ (48)
+            END
+          END
+        END
+        SPRINT $cb_effects(~%cb_a%~) ~%cb_out%~
+        SPRINT cb_raw $cb_headers(~%cb_a%~)
+        INNER_PATCH_SAVE $cb_headers(~%cb_a%~) ~%cb_raw%~ BEGIN WRITE_BYTE 12 5 END
+      END
+    END
+    PATCH_IF patched BEGIN LPM cbrsb_write END
+  END ELSE BEGIN
+    PATCH_PRINT ~Challenge IH gaps: %SOURCE_FILE% has unreadable tables; leaving unchanged.~
+  END
+END
+
+// Patch SPWISH36 / SPWISH37 / SPWISH40 to use non-doubling +1 APR Improved
+// Haste while preserving exact target bytes (4, 3, 5), op324 Construct
+// immunity, and op206 protections including SPRA301 / SPCL521.
+DEFINE_PATCH_FUNCTION cbrih_patch_wish_spell
+  INT_VAR default_target = 4
+          default_duration = 138
+BEGIN
+  SET cb_stride = 40 LPM cbrsb_read
+  PATCH_IF cb_readable BEGIN
+    LPM cbrsb_ensure_ability
+    SPRINT cb_self ~%SOURCE_RES%~ TO_UPPER cb_self
+    FOR (cb_a = 0; cb_a < cb_na; ++cb_a) BEGIN
+      SPRINT cb_old $cb_effects(~%cb_a%~)
+      SET cb_dur = default_duration
+      SET cb_tgt = default_target
+      SET cb_pw = 9
+      SET cb_rd = 3
+      SET cb_has_move = 0
+      SET cb_has_icon = 0
+      INNER_PATCH ~%cb_old%~ BEGIN
+        FOR (cb_at = 0; cb_at < BUFFER_LENGTH; cb_at += 48) BEGIN
+          READ_SHORT cb_at cb_op
+          READ_BYTE (cb_at + 2) cb_et
+          READ_BYTE (cb_at + 3) cb_epw
+          READ_BYTE (cb_at + 13) cb_erd
+          READ_LONG (cb_at + 14) cb_edur
+          PATCH_IF cb_op = 16 OR cb_op = 317 OR cb_op = 1 BEGIN
+            PATCH_IF cb_et > 0 BEGIN SET cb_tgt = cb_et END
+            SET cb_pw = cb_epw
+            SET cb_rd = cb_erd
+            PATCH_IF cb_edur > 0 BEGIN SET cb_dur = cb_edur END
+          END
+          PATCH_IF cb_op = 176 OR cb_op = 126 BEGIN SET cb_has_move = 1 END
+          PATCH_IF cb_op = 142 BEGIN SET cb_has_icon = 1 END
+        END
+      END
+      SPRINT cb_before_self ~~
+      SPRINT cb_self_records ~~
+      SET cb_apr_written = 0
+      PATCH_CLEAR_ARRAY cb_seen
+      INNER_PATCH ~%cb_old%~ BEGIN SET cb_n = BUFFER_LENGTH / 48 END
+      FOR (cb_k = 0; cb_k <= cb_n; ++cb_k) BEGIN
+        SET cb_op = 0 - 1 SPRINT cb_res ~~
+        PATCH_IF cb_k < cb_n BEGIN
+          INNER_PATCH ~%cb_old%~ BEGIN
+            SET cb_at = cb_k * 48
+            READ_SHORT cb_at cb_op READ_ASCII (cb_at + 20) cb_res (8) NULL
+            READ_ASCII cb_at cb_record (48)
+          END
+        END
+        SET cb_is_apr = cb_op = 16 OR cb_op = 317 OR cb_op = 1
+        PATCH_IF NOT cb_apr_written AND (cb_is_apr OR cb_k = cb_n) BEGIN
+          INNER_PATCH_SAVE cb_before_self ~%cb_before_self%~ BEGIN
+            SET cb_p = BUFFER_LENGTH INSERT_BYTES cb_p 48
+            WRITE_SHORT cb_p 1 WRITE_BYTE (cb_p + 2) cb_tgt WRITE_BYTE (cb_p + 3) cb_pw
+            WRITE_LONG (cb_p + 4) 1 WRITE_LONG (cb_p + 8) 0 WRITE_BYTE (cb_p + 12) 0
+            WRITE_BYTE (cb_p + 13) cb_rd WRITE_LONG (cb_p + 14) cb_dur WRITE_BYTE (cb_p + 18) 100
+          END
+          PATCH_IF NOT cb_has_move BEGIN
+            INNER_PATCH_SAVE cb_before_self ~%cb_before_self%~ BEGIN
+              SET cb_p = BUFFER_LENGTH INSERT_BYTES cb_p 48
+              WRITE_SHORT cb_p 176 WRITE_BYTE (cb_p + 2) cb_tgt WRITE_BYTE (cb_p + 3) cb_pw
+              WRITE_LONG (cb_p + 4) 6 WRITE_LONG (cb_p + 8) 0 WRITE_BYTE (cb_p + 12) 0
+              WRITE_BYTE (cb_p + 13) cb_rd WRITE_LONG (cb_p + 14) cb_dur WRITE_BYTE (cb_p + 18) 100
+            END
+            SET cb_has_move = 1
+          END
+          PATCH_IF NOT cb_has_icon BEGIN
+            INNER_PATCH_SAVE cb_before_self ~%cb_before_self%~ BEGIN
+              SET cb_p = BUFFER_LENGTH INSERT_BYTES cb_p 48
+              WRITE_SHORT cb_p 142 WRITE_BYTE (cb_p + 2) cb_tgt WRITE_BYTE (cb_p + 3) cb_pw
+              WRITE_LONG (cb_p + 4) 0 WRITE_LONG (cb_p + 8) 110 WRITE_BYTE (cb_p + 12) 0
+              WRITE_BYTE (cb_p + 13) cb_rd WRITE_LONG (cb_p + 14) cb_dur WRITE_BYTE (cb_p + 18) 100
+            END
+            SET cb_has_icon = 1
+          END
+          SET cb_apr_written = 1
+        END
+        PATCH_IF cb_k < cb_n AND NOT cb_is_apr BEGIN
+          PATCH_IF cb_op = 206 BEGIN
+            SPRINT cb_key ~%cb_res%~ TO_UPPER cb_key
+            SET $cb_seen(~%cb_key%~) = 1
+            PATCH_IF ~%cb_key%~ STRING_EQUAL_CASE ~%cb_self%~ BEGIN
+              INNER_PATCH_SAVE cb_self_records ~%cb_self_records%~ BEGIN
+                SET cb_p = BUFFER_LENGTH INSERT_BYTES cb_p 48 WRITE_ASCIIE cb_p ~%cb_record%~ (48)
+              END
+            END ELSE BEGIN
+              INNER_PATCH_SAVE cb_before_self ~%cb_before_self%~ BEGIN
+                SET cb_p = BUFFER_LENGTH INSERT_BYTES cb_p 48 WRITE_ASCIIE cb_p ~%cb_record%~ (48)
+              END
+            END
+          END ELSE BEGIN
+            INNER_PATCH_SAVE cb_before_self ~%cb_before_self%~ BEGIN
+              SET cb_p = BUFFER_LENGTH INSERT_BYTES cb_p 48 WRITE_ASCIIE cb_p ~%cb_record%~ (48)
+            END
+          END
+        END
+      END
+      // Add missing mutual non-stacking guards (incl. SPRA301/SPCL521/SPWI305/SPWI613).
+      PATCH_PHP_EACH cbrih_guards AS cb_guard => cb_unused BEGIN
+        SPRINT cb_gk ~%cb_guard%~ TO_UPPER cb_gk
+        PATCH_IF NOT (~%cb_gk%~ STRING_EQUAL_CASE ~%cb_self%~)
+          AND NOT VARIABLE_IS_SET $cb_seen(~%cb_gk%~) BEGIN
+          SET $cb_seen(~%cb_gk%~) = 1
+          INNER_PATCH_SAVE cb_before_self ~%cb_before_self%~ BEGIN
+            SET cb_p = BUFFER_LENGTH INSERT_BYTES cb_p 48
+            WRITE_SHORT cb_p 206 WRITE_BYTE (cb_p + 2) cb_tgt WRITE_BYTE (cb_p + 3) cb_pw
+            WRITE_BYTE (cb_p + 12) 0 WRITE_BYTE (cb_p + 13) cb_rd
+            WRITE_LONG (cb_p + 14) cb_dur WRITE_BYTE (cb_p + 18) 100
+            WRITE_ASCIIE (cb_p + 20) ~%cb_gk%~ #8
+          END
+        END
+      END
+      INNER_PATCH_SAVE cb_out ~%cb_before_self%~ BEGIN
+        SET cb_self_len = STRING_LENGTH ~%cb_self_records%~
+        PATCH_IF cb_self_len > 0 BEGIN
+          SET cb_p = BUFFER_LENGTH INSERT_BYTES cb_p cb_self_len
+          WRITE_ASCIIE cb_p ~%cb_self_records%~ (cb_self_len)
+        END ELSE BEGIN
+          SET cb_p = BUFFER_LENGTH INSERT_BYTES cb_p 48
+          WRITE_SHORT cb_p 206 WRITE_BYTE (cb_p + 2) cb_tgt WRITE_BYTE (cb_p + 3) cb_pw
+          WRITE_BYTE (cb_p + 12) 0 WRITE_BYTE (cb_p + 13) cb_rd
+          WRITE_LONG (cb_p + 14) cb_dur WRITE_BYTE (cb_p + 18) 100
+          WRITE_ASCIIE (cb_p + 20) ~%cb_self%~ #8
+        END
+      END
+      SPRINT $cb_effects(~%cb_a%~) ~%cb_out%~
+    END
+    LPM cbrsb_write
+  END ELSE BEGIN
+    PATCH_PRINT ~Challenge IH gaps: %SOURCE_FILE% has unreadable tables; leaving unchanged.~
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbr_apply_wish_and_items_improved_haste
+BEGIN
+  LAF cbrih_resolve_haste_spells RET cbrsb_ih = ih_res cbrsb_haste = haste_res END
+
+  // Build canonical mutual guard set across Haste/Improved Haste + helpers + Wish.
+  ACTION_CLEAR_ARRAY cbrih_guards
+  ACTION_FOR_EACH g IN ~%cbrsb_ih%~ ~%cbrsb_haste%~ ~SPWI613~ ~SPWI305~
+    ~CBRBIH~ ~CBRIHG~ ~CBRIHS~ ~SPWISH36~ ~SPWISH37~ ~SPWISH40~
+    ~SPRA301~ ~SPCL521~ BEGIN
+    OUTER_SPRINT gk ~%g%~
+    ACTION_TO_UPPER gk
+    OUTER_SET $cbrih_guards(~%gk%~) = 1
+  END
+
+  // Discover any Haste/Improved Haste aliases present in the install.
+  ACTION_CLEAR_ARRAY cbrih_aliases
+  ACTION_IF FILE_EXISTS_IN_GAME ~%cbrsb_ih%.SPL~ BEGIN OUTER_SET $cbrih_aliases(~%cbrsb_ih%~) = 1 END
+  ACTION_IF FILE_EXISTS_IN_GAME ~%cbrsb_haste%.SPL~ BEGIN OUTER_SET $cbrih_aliases(~%cbrsb_haste%~) = 1 END
+  COPY_EXISTING_REGEXP GLOB ~^.+\.spl$~ ~override~
+    SPRINT cb_up ~%SOURCE_RES%~ TO_UPPER cb_up
+    PATCH_IF NOT (~%cb_up%~ STRING_EQUAL_CASE ~CBRBIH~
+      OR ~%cb_up%~ STRING_EQUAL_CASE ~CBRIHG~
+      OR ~%cb_up%~ STRING_EQUAL_CASE ~CBRIHS~
+      OR ~%cb_up%~ STRING_EQUAL_CASE ~SPWISH36~
+      OR ~%cb_up%~ STRING_EQUAL_CASE ~SPWISH37~
+      OR ~%cb_up%~ STRING_EQUAL_CASE ~SPWISH40~) BEGIN
+      LPF cbrsb_alias RET is_alias END
+      PATCH_IF is_alias BEGIN
+        SET $cbrih_aliases(~%cb_up%~) = 1
+        SET $cbrih_guards(~%cb_up%~) = 1
+      END
+    END
+  BUT_ONLY
+
+  // Close BRAC16 too if component 220 was not installed beforehand.
+  ACTION_IF FILE_EXISTS_IN_GAME ~BRAC16.ITM~ AND FILE_EXISTS_IN_GAME ~%cbrsb_ih%.SPL~ BEGIN
+    OUTER_SET cb_brac_transformed = 0
+    COPY_EXISTING - ~BRAC16.ITM~ ~override~
+      LPF cbrsb_scan_item RET cb_brac_transformed = transformed END
+    ACTION_IF NOT cb_brac_transformed BEGIN
+      LAF cbr_apply_sr_bracers END
+    END
+  END
+
+  // Build CBRIHG.SPL (10s for Ring of Gaxx) and CBRIHS.SPL (138s for Amulet/Cloak/Bows).
+  OUTER_SET cb_ring_dur = 10
+  ACTION_IF FILE_EXISTS_IN_GAME ~RING39.ITM~ BEGIN
+    COPY_EXISTING - ~RING39.ITM~ ~override~
+      LPF cbrsb_scan_item RET cb_rdur = haste_duration cb_rcarriers = carriers cb_rtrans = transformed END
+    ACTION_IF cb_rcarriers AND cb_rdur > 0 BEGIN
+      OUTER_SET cb_ring_dur = cb_rdur
+    END ELSE ACTION_IF FILE_EXISTS_IN_GAME ~CBRIHG.SPL~ BEGIN
+      COPY_EXISTING - ~CBRIHG.SPL~ ~override~
+        LPF cbrsb_helper_duration RET cb_ring_dur = duration END
+    END
+  END
+  LAF cbrih_build_self_helper INT_VAR duration = cb_ring_dur STR_VAR helper_res = ~CBRIHG~ donor = EVAL ~%cbrsb_ih%~ END
+  LAF cbrih_build_self_helper INT_VAR duration = 138 STR_VAR helper_res = ~CBRIHS~ donor = EVAL ~%cbrsb_ih%~ END
+
+  // Patch RING39 -> CBRIHG.
+  ACTION_IF FILE_EXISTS_IN_GAME ~RING39.ITM~ BEGIN
+    COPY_EXISTING ~RING39.ITM~ ~override~
+      LPF cbrih_patch_item_haste_ability STR_VAR helper_res = ~CBRIHG~ ih_spell = EVAL ~%cbrsb_ih%~ RET patched END
+    BUT_ONLY
+  END ELSE BEGIN
+    PRINT ~Challenge IH gaps: RING39.ITM not in game; skipped.~
+  END
+
+  // Patch AMUL26, CLCK31, BOW20, BOW21 -> self-only CBRIHS (138s).
+  ACTION_FOR_EACH cb_item IN AMUL26 CLCK31 BOW20 BOW21 BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%cb_item%.ITM~ BEGIN
+      COPY_EXISTING ~%cb_item%.ITM~ ~override~
+        LPF cbrih_patch_item_haste_ability STR_VAR helper_res = ~CBRIHS~ ih_spell = EVAL ~%cbrsb_ih%~ RET patched END
+      BUT_ONLY
+    END ELSE BEGIN
+      PRINT ~Challenge IH gaps: %cb_item%.ITM not in game; skipped.~
+    END
+  END
+
+  // Patch Wish Improved Haste spells (SPWISH36 target=4, SPWISH37 target=3, SPWISH40 target=5).
+  ACTION_DEFINE_ASSOCIATIVE_ARRAY cbrih_wish_targets BEGIN
+    ~SPWISH36~ => 4
+    ~SPWISH37~ => 3
+    ~SPWISH40~ => 5
+  END
+  ACTION_PHP_EACH cbrih_wish_targets AS cb_wspell => cb_wtgt BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%cb_wspell%.SPL~ BEGIN
+      COPY_EXISTING ~%cb_wspell%.SPL~ ~override~
+        LPF cbrih_patch_wish_spell INT_VAR default_target = cb_wtgt default_duration = 138 END
+      BUT_ONLY
+    END ELSE BEGIN
+      PRINT ~Challenge IH gaps: %cb_wspell%.SPL not in game; skipped.~
+    END
+  END
+
+  // Propagate mutual guards onto CBRBIH, CBRIHG, CBRIHS and all Haste/IH aliases.
+  ACTION_FOR_EACH cb_helper IN CBRBIH CBRIHG CBRIHS BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%cb_helper%.SPL~ BEGIN
+      COPY_EXISTING ~%cb_helper%.SPL~ ~override~
+        LPF cbrih_sync_spell_guards INT_VAR target_mode = 1 END
+      BUT_ONLY
+    END
+  END
+  ACTION_PHP_EACH cbrih_aliases AS cb_alias => cb_unused BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%cb_alias%.SPL~ BEGIN
+      COPY_EXISTING ~%cb_alias%.SPL~ ~override~
+        LPF cbrih_sync_spell_guards INT_VAR target_mode = 0 END
+      BUT_ONLY
+    END
+  END
+END

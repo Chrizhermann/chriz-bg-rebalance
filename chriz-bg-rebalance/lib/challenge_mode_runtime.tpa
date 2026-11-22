@@ -1,0 +1,7 @@
+// Component 370: Live-toggleable EEex Challenge Mode runtime enforcement.
+DEFINE_ACTION_FUNCTION cbr_install_challenge_mode_runtime
+  STR_VAR source_dir = ~chriz-bg-rebalance/lua~
+BEGIN
+  COPY ~%source_dir%/CBRCHM.lua~   ~override/CBRCHM.lua~
+       ~%source_dir%/M_CBRCHM.lua~ ~override/M_CBRCHM.lua~
+END
