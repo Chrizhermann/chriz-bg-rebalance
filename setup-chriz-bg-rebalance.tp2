@@ -1555,6 +1555,17 @@ REQUIRE_PREDICATE (GAME_IS ~bg2ee eet~) @9223
 INCLUDE ~chriz-bg-rebalance/lib/wish_and_items_improved_haste.tpa~
 LAF cbr_apply_wish_and_items_improved_haste END
 
+BEGIN @225 DESIGNATED 225 GROUP @1200 LABEL ~cbr_wand_rebalance~
+REQUIRE_PREDICATE (GAME_IS ~bgee bg2ee eet~) @9225
+INCLUDE ~chriz-bg-rebalance/lib/wand_rebalance.tpa~
+LAF cbr_install_wand_rebalance END
+
+BEGIN @226 DESIGNATED 226 GROUP @1200 LABEL ~cbr_magic_potions_and_scrolls~
+REQUIRE_PREDICATE (GAME_IS ~bgee bg2ee eet~) @9227
+INCLUDE ~chriz-bg-rebalance/lib/magic_potions_and_scrolls.tpa~
+LAF cbr_install_magic_potions_and_scrolls END
+PRINT @9228
+
 BEGIN @320 DESIGNATED 320 GROUP @1300 LABEL ~cbr_damageable_combat_clouds~
 REQUIRE_PREDICATE (GAME_IS ~bg2ee eet~) @9320
 INCLUDE ~chriz-bg-rebalance/lib/cloud_forms.tpa~

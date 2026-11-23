@@ -4,4 +4,23 @@ DEFINE_ACTION_FUNCTION cbr_install_challenge_mode_runtime
 BEGIN
   COPY ~%source_dir%/CBRCHM.lua~   ~override/CBRCHM.lua~
        ~%source_dir%/M_CBRCHM.lua~ ~override/M_CBRCHM.lua~
+
+  // Option 1 (live-toggleable via CBR_CHM_NO_BALTH_ALLY): gate Ascension Balthazar
+  // persuasion and peaceful suicide exits cleanly without discarding dialogue flow.
+  ACTION_IF FILE_EXISTS_IN_GAME ~BALTH.DLG~ BEGIN
+    COPY_EXISTING ~BALTH.DLG~ ~override~
+      PATCH_IF BUFFER_LENGTH > 0 AND INDEX_BUFFER (~ConvinceBalth~) >= 0 BEGIN
+        DECOMPILE_AND_PATCH BEGIN
+          REPLACE_TEXTUALLY ~OR(2)[ %TAB%%LNL%%MNL%%WNL%]+!GlobalGT("ConvinceBalth","GLOBAL",\([03]\))[ %TAB%%LNL%%MNL%%WNL%]+!Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)~ ~!GlobalGT("ConvinceBalth","GLOBAL",\1)~
+          REPLACE_TEXTUALLY ~GlobalGT("ConvinceBalth","GLOBAL",\([03]\))[ %TAB%%LNL%%MNL%%WNL%]+Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)~ ~GlobalGT("ConvinceBalth","GLOBAL",\1)~
+          REPLACE_TEXTUALLY ~!GlobalGT("ConvinceBalth","GLOBAL",\([03]\))~ ~CBR_NEG_CONVINCE_BALTH_\1~
+          REPLACE_TEXTUALLY ~GlobalGT("ConvinceBalth","GLOBAL",\([03]\))~ ~GlobalGT("ConvinceBalth","GLOBAL",\1)
+Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)~
+          REPLACE_TEXTUALLY ~CBR_NEG_CONVINCE_BALTH_\([03]\)~ ~OR(2)
+!GlobalGT("ConvinceBalth","GLOBAL",\1)
+!Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)~
+        END
+      END
+    BUT_ONLY
+  END
 END

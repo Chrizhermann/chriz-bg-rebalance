@@ -1,0 +1,396 @@
+// Component 226: Magic Protection Potions & Protection from Magic Scroll (Phase 1).
+// - POTN33 (Potion of Magic Blocking) -> casts Minor Globe of Invulnerability (SPWI406)
+// - POTN34 (Potion of Magic Protection) -> sets Magic Resistance to 50% (non-additive; keeps >= 50%)
+// - POTN35 (Potion of Magic Shielding) -> +5 to all Saving Throws (instead of +20), keeps 50% resist
+// - SCRL07 (Protection from Magic) -> Phase-1 removal from stores/chests/gifts/CIR (UNDROPPABLE on combat NPCs)
+// Coexists with components 330/331 (potion_uniqueness) in either install order.
+
+INCLUDE ~chriz-bg-rebalance/lib/sr_bracers.tpa~
+
+DEFINE_PATCH_FUNCTION cbrmp_append_fx
+  INT_VAR op = 0
+          tgt = 1
+          pw = 0
+          p1 = 0
+          p2 = 0
+          tim = 0
+          rd = 3
+          dur = 0
+          prob1 = 100
+          prob2 = 0
+          special = 0
+  STR_VAR buf = ~~
+          res = ~~
+  RET buf
+BEGIN
+  INNER_PATCH_SAVE buf ~%buf%~ BEGIN
+    SET at = BUFFER_LENGTH
+    INSERT_BYTES at 48
+    WRITE_SHORT at op
+    WRITE_BYTE (at + 2) tgt
+    WRITE_BYTE (at + 3) pw
+    WRITE_LONG (at + 4) p1
+    WRITE_LONG (at + 8) p2
+    WRITE_BYTE (at + 12) tim
+    WRITE_BYTE (at + 13) rd
+    WRITE_LONG (at + 14) dur
+    WRITE_BYTE (at + 18) prob1
+    WRITE_BYTE (at + 19) prob2
+    WRITE_ASCIIE (at + 20) ~%res%~ #8
+    WRITE_LONG (at + 44) special
+  END
+END
+
+// Resolve or append STAT=18 (RESISTMAGIC) >= 50 row in SPLPROT.2DA.
+DEFINE_ACTION_FUNCTION cbrmp_ensure_mr50_splprot
+  RET mr50_row
+BEGIN
+  OUTER_SET mr50_row = 0 - 1
+  ACTION_IF FILE_EXISTS_IN_GAME ~SPLPROT.2DA~ BEGIN
+    COPY_EXISTING ~SPLPROT.2DA~ ~override~
+      READ_ASCII 0 src (BUFFER_LENGTH)
+      CLEAR_ARRAY cb_rows
+      SET line_idx = 0
+      SET max_row_idx = 0 - 1
+      SET stat_col = 1
+      SET val_col = 2
+      SET rel_col = 3
+      INNER_PATCH ~%src%~ BEGIN
+        REPLACE_EVALUATE ~[^%LNL%%MNL%]+~ BEGIN
+          SPRINT line ~%MATCH0%~
+          SET tok = 0
+          CLEAR_ARRAY cb_toks
+          INNER_PATCH ~%line%~ BEGIN
+            REPLACE_EVALUATE ~[^ %TAB%%LNL%%MNL%]+~ BEGIN
+              SPRINT $cb_toks(~%tok%~) ~%MATCH0%~
+              SET tok += 1
+            END ~%MATCH0%~
+          END
+          PATCH_IF tok > 0 BEGIN
+            PATCH_IF line_idx = 2 BEGIN
+              FOR (c = 0; c < tok; ++c) BEGIN
+                SPRINT hdr $cb_toks(~%c%~)
+                PATCH_IF ~%hdr%~ STRING_EQUAL_CASE ~STAT~ BEGIN SET stat_col = c + 1 END
+                ELSE PATCH_IF ~%hdr%~ STRING_EQUAL_CASE ~VALUE~ BEGIN SET val_col = c + 1 END
+                ELSE PATCH_IF ~%hdr%~ STRING_EQUAL_CASE ~RELATION~ BEGIN SET rel_col = c + 1 END
+              END
+            END ELSE PATCH_IF line_idx >= 3 BEGIN
+              SET r = line_idx - 3
+              SET max_row_idx = r
+              PATCH_IF tok > stat_col AND tok > val_col AND tok > rel_col BEGIN
+                SPRINT cs $cb_toks(~%stat_col%~)
+                SPRINT cv $cb_toks(~%val_col%~)
+                SPRINT cr $cb_toks(~%rel_col%~)
+                PATCH_IF IS_AN_INT cs AND IS_AN_INT cv AND IS_AN_INT cr BEGIN
+                  PATCH_IF cs = 18 AND cv = 50 AND cr = 4 AND mr50_row < 0 BEGIN
+                    SET mr50_row = r
+                  END
+                END
+              END
+            END
+            SET line_idx += 1
+          END
+        END ~%MATCH0%~
+      END
+      PATCH_IF mr50_row < 0 AND max_row_idx >= 0 - 1 BEGIN
+        SET mr50_row = max_row_idx + 1
+        SPRINT add_line ~%mr50_row%_MR_GE_50 18 50 4%LNL%~
+        PATCH_IF BUFFER_LENGTH > 0 BEGIN
+          READ_BYTE (BUFFER_LENGTH - 1) last_b
+          PATCH_IF last_b != 10 AND last_b != 13 BEGIN
+            SPRINT add_line ~%LNL%%add_line%~
+          END
+        END
+        SET eof = BUFFER_LENGTH
+        INSERT_BYTES eof (STRING_LENGTH ~%add_line%~)
+        WRITE_ASCIIE eof ~%add_line%~
+      END
+    BUT_ONLY
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbr_install_magic_potions_and_scrolls
+BEGIN
+  // 1. POTN33 (Potion of Magic Blocking) -> Minor Globe of Invulnerability.
+  ACTION_IF FILE_EXISTS_IN_GAME ~POTN33.ITM~ BEGIN
+    OUTER_SET has_minor_globe = FILE_EXISTS_IN_GAME ~SPWI406.SPL~
+    COPY_EXISTING ~POTN33.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        SET cb_stride = 56 LPM cbrsb_read
+        PATCH_IF cb_readable BEGIN
+          LPM cbrsb_ensure_ability
+          SPRINT old_fx $cb_effects(~0~)
+          SPRINT new_fx ~~
+          SET have_self_refresh = 0
+          // Keep any existing op321 controls (e.g. installed by potion_uniqueness 330).
+          INNER_PATCH ~%old_fx%~ BEGIN
+            FOR (at = 0; at + 48 <= BUFFER_LENGTH; at += 48) BEGIN
+              READ_SHORT at op READ_ASCII (at + 20) res (8) NULL READ_ASCII at rec (48)
+              PATCH_IF op = 321 BEGIN
+                PATCH_IF ~%res%~ STRING_EQUAL_CASE ~POTN33~ BEGIN SET have_self_refresh = 1 END
+                INNER_PATCH_SAVE new_fx ~%new_fx%~ BEGIN
+                  SET p = BUFFER_LENGTH INSERT_BYTES p 48 WRITE_ASCIIE p ~%rec%~ (48)
+                END
+              END
+            END
+          END
+          PATCH_IF NOT have_self_refresh BEGIN
+            LPF cbrmp_append_fx INT_VAR op = 321 tgt = 1 pw = 0 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%new_fx%~ res = ~POTN33~ RET new_fx = buf END
+          END
+          PATCH_IF has_minor_globe BEGIN
+            LPF cbrmp_append_fx INT_VAR op = 146 tgt = 1 pw = 4 p1 = 7 p2 = 1 tim = 1 rd = 2 dur = 0 STR_VAR buf = EVAL ~%new_fx%~ res = ~SPWI406~ RET new_fx = buf END
+          END ELSE BEGIN
+            LPF cbrmp_append_fx INT_VAR op = 102 tgt = 1 pw = 4 p1 = 1 tim = 0 rd = 3 dur = 120 STR_VAR buf = EVAL ~%new_fx%~ RET new_fx = buf END
+            LPF cbrmp_append_fx INT_VAR op = 102 tgt = 1 pw = 4 p1 = 2 tim = 0 rd = 3 dur = 120 STR_VAR buf = EVAL ~%new_fx%~ RET new_fx = buf END
+            LPF cbrmp_append_fx INT_VAR op = 102 tgt = 1 pw = 4 p1 = 3 tim = 0 rd = 3 dur = 120 STR_VAR buf = EVAL ~%new_fx%~ RET new_fx = buf END
+            LPF cbrmp_append_fx INT_VAR op = 155 tgt = 1 pw = 4 tim = 0 rd = 3 dur = 120 STR_VAR buf = EVAL ~%new_fx%~ RET new_fx = buf END
+            LPF cbrmp_append_fx INT_VAR op = 142 tgt = 1 pw = 4 p2 = 122 tim = 0 rd = 3 dur = 120 STR_VAR buf = EVAL ~%new_fx%~ RET new_fx = buf END
+            LPF cbrmp_append_fx INT_VAR op = 328 tgt = 1 pw = 4 p1 = 1 p2 = 66 special = 1 tim = 0 rd = 3 dur = 120 STR_VAR buf = EVAL ~%new_fx%~ RET new_fx = buf END
+          END
+          SPRINT $cb_effects(~0~) ~%new_fx%~
+          SPRINT raw_ab $cb_headers(~0~)
+          INNER_PATCH_SAVE $cb_headers(~0~) ~%raw_ab%~ BEGIN WRITE_BYTE 12 5 END
+          SET cb_na = 1
+          LPM cbrsb_write
+        END
+        PATCH_IF ~%EE_LANGUAGE%~ STRING_EQUAL_CASE ~en_us~ BEGIN
+          SAY IDENTIFIED_DESC ~Potion of Magic Blocking
+
+Drinking this potion surrounds the imbiber with a shimmering Minor Globe of Invulnerability, absorbing all 1st-, 2nd-, and 3rd-level spells for 2 turns. Spells of 4th level and higher pierce the globe normally, and this potion does not stack with itself or spell-cast globes.
+
+STATISTICS:
+
+Special: Blocks 1st- to 3rd-level spells (Minor Globe of Invulnerability)
+Duration: 2 turns
+Weight: 1~
+        END
+      END
+    BUT_ONLY
+  END
+
+  // 2. POTN34 (Potion of Magic Protection) -> sets Magic Resistance to 50% (floor).
+  LAF cbrmp_ensure_mr50_splprot RET cbrmp_mr50 = mr50_row END
+  ACTION_IF FILE_EXISTS_IN_GAME ~POTN34.ITM~ BEGIN
+    COPY_EXISTING ~POTN34.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        SET cb_stride = 56 LPM cbrsb_read
+        PATCH_IF cb_readable BEGIN
+          LPM cbrsb_ensure_ability
+          SPRINT old_fx $cb_effects(~0~)
+          SPRINT ctrl_fx ~~
+          SPRINT pres_fx ~~
+          SET have_self_refresh = 0
+          INNER_PATCH ~%old_fx%~ BEGIN
+            FOR (at = 0; at + 48 <= BUFFER_LENGTH; at += 48) BEGIN
+              READ_SHORT at op READ_ASCII (at + 20) res (8) NULL READ_ASCII at rec (48)
+              PATCH_IF op = 321 BEGIN
+                PATCH_IF ~%res%~ STRING_EQUAL_CASE ~POTN34~ BEGIN SET have_self_refresh = 1 END
+                INNER_PATCH_SAVE ctrl_fx ~%ctrl_fx%~ BEGIN
+                  SET p = BUFFER_LENGTH INSERT_BYTES p 48 WRITE_ASCIIE p ~%rec%~ (48)
+                END
+              END ELSE PATCH_IF op = 139 OR op = 141 OR op = 142 OR op = 61 OR op = 174 BEGIN
+                INNER_PATCH_SAVE pres_fx ~%pres_fx%~ BEGIN
+                  SET p = BUFFER_LENGTH INSERT_BYTES p 48 WRITE_ASCIIE p ~%rec%~ (48)
+                END
+              END
+            END
+          END
+          SPRINT new_fx ~~
+          PATCH_IF cbrmp_mr50 >= 0 BEGIN
+            LPF cbrmp_append_fx INT_VAR op = 318 tgt = 1 pw = 0 p1 = 50 p2 = cbrmp_mr50 tim = 0 rd = 0 dur = 0 STR_VAR buf = EVAL ~%new_fx%~ res = ~POTN34~ RET new_fx = buf END
+          END
+          PATCH_IF NOT have_self_refresh BEGIN
+            LPF cbrmp_append_fx INT_VAR op = 321 tgt = 1 pw = 0 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%new_fx%~ res = ~POTN34~ RET new_fx = buf END
+          END
+          SET ctrl_len = STRING_LENGTH ~%ctrl_fx%~
+          PATCH_IF ctrl_len > 0 BEGIN
+            INNER_PATCH_SAVE new_fx ~%new_fx%~ BEGIN
+              SET p = BUFFER_LENGTH INSERT_BYTES p ctrl_len WRITE_ASCIIE p ~%ctrl_fx%~ (ctrl_len)
+            END
+          END
+          // op166 param2=1 sets Magic Resistance to flat 50% (never adds onto existing MR).
+          LPF cbrmp_append_fx INT_VAR op = 166 tgt = 1 pw = 0 p1 = 50 p2 = 1 tim = 0 rd = 3 dur = 600 STR_VAR buf = EVAL ~%new_fx%~ RET new_fx = buf END
+          SET pres_len = STRING_LENGTH ~%pres_fx%~
+          PATCH_IF pres_len > 0 BEGIN
+            INNER_PATCH_SAVE new_fx ~%new_fx%~ BEGIN
+              SET p = BUFFER_LENGTH INSERT_BYTES p pres_len WRITE_ASCIIE p ~%pres_fx%~ (pres_len)
+            END
+          END ELSE BEGIN
+            LPF cbrmp_append_fx INT_VAR op = 142 tgt = 1 pw = 0 p2 = 63 tim = 0 rd = 3 dur = 600 STR_VAR buf = EVAL ~%new_fx%~ RET new_fx = buf END
+          END
+          SPRINT $cb_effects(~0~) ~%new_fx%~
+          SPRINT raw_ab $cb_headers(~0~)
+          INNER_PATCH_SAVE $cb_headers(~0~) ~%raw_ab%~ BEGIN WRITE_BYTE 12 5 END
+          SET cb_na = 1
+          LPM cbrsb_write
+        END
+        PATCH_IF ~%EE_LANGUAGE%~ STRING_EQUAL_CASE ~en_us~ BEGIN
+          SAY IDENTIFIED_DESC ~Potion of Magic Protection
+
+This potion sets the imbiber's Magic Resistance to 50% for 2 hours. It does not stack with innate Magic Resistance or equipment: characters who already possess 50% or higher Magic Resistance gain no additional benefit and keep their higher resistance.
+
+STATISTICS:
+
+Magic Resistance: Set to 50%
+Duration: 2 hours
+Weight: 1~
+        END
+      END
+    BUT_ONLY
+  END
+
+  // 3. POTN35 (Potion of Magic Shielding) -> +5 saves (minimal nerf from +20), keep 50% dmg resists.
+  ACTION_IF FILE_EXISTS_IN_GAME ~POTN35.ITM~ BEGIN
+    COPY_EXISTING ~POTN35.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        SET cb_stride = 56 LPM cbrsb_read
+        PATCH_IF cb_readable BEGIN
+          LPM cbrsb_ensure_ability
+          SPRINT old_fx $cb_effects(~0~)
+          SPRINT body_fx ~~
+          SET have_self_refresh = 0
+          SET saw_save = 0
+          INNER_PATCH ~%old_fx%~ BEGIN
+            FOR (at = 0; at + 48 <= BUFFER_LENGTH; at += 48) BEGIN
+              READ_SHORT at op READ_ASCII (at + 20) res (8) NULL READ_ASCII at rec (48)
+              PATCH_IF op = 321 AND ~%res%~ STRING_EQUAL_CASE ~POTN35~ BEGIN
+                SET have_self_refresh = 1
+              END
+              PATCH_IF op >= 33 AND op <= 37 BEGIN
+                SET saw_save = 1
+                INNER_PATCH_SAVE rec ~%rec%~ BEGIN WRITE_LONG 4 5 WRITE_LONG 8 0 END
+              END
+              INNER_PATCH_SAVE body_fx ~%body_fx%~ BEGIN
+                SET p = BUFFER_LENGTH INSERT_BYTES p 48 WRITE_ASCIIE p ~%rec%~ (48)
+              END
+            END
+          END
+          SPRINT new_fx ~~
+          PATCH_IF NOT have_self_refresh BEGIN
+            LPF cbrmp_append_fx INT_VAR op = 321 tgt = 1 pw = 0 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%new_fx%~ res = ~POTN35~ RET new_fx = buf END
+          END
+          SET body_len = STRING_LENGTH ~%body_fx%~
+          PATCH_IF body_len > 0 BEGIN
+            INNER_PATCH_SAVE new_fx ~%new_fx%~ BEGIN
+              SET p = BUFFER_LENGTH INSERT_BYTES p body_len WRITE_ASCIIE p ~%body_fx%~ (body_len)
+            END
+          END
+          PATCH_IF NOT saw_save BEGIN
+            FOR (svop = 33; svop <= 37; ++svop) BEGIN
+              LPF cbrmp_append_fx INT_VAR op = svop tgt = 1 pw = 0 p1 = 5 p2 = 0 tim = 0 rd = 3 dur = 180 STR_VAR buf = EVAL ~%new_fx%~ RET new_fx = buf END
+            END
+          END
+          SPRINT $cb_effects(~0~) ~%new_fx%~
+          LPM cbrsb_write
+        END
+        PATCH_IF ~%EE_LANGUAGE%~ STRING_EQUAL_CASE ~en_us~ BEGIN
+          SAY IDENTIFIED_DESC ~Potion of Magic Shielding
+
+This powerful elixir grants +5 to all Saving Throws and 50% damage resistance against all magical and elemental damage (fire, cold, electricity, acid, and pure magic) for 3 turns.
+
+STATISTICS:
+
+Saving Throws: +5
+Damage Resistance: +50% against fire, cold, electricity, acid, and magic damage
+Duration: 3 turns
+Weight: 1~
+        END
+      END
+    BUT_ONLY
+  END
+
+  // 4. SCRL07 (Protection from Magic): Phase-1 removal from stores, chests, quest gifts & CIR.
+  COPY_EXISTING_REGEXP GLOB ~^.+\.sto$~ ~override~
+    PATCH_IF BUFFER_LENGTH >= 0x9c BEGIN
+      READ_ASCII 0 cb_sig (8)
+      PATCH_IF ~%cb_sig%~ STRING_EQUAL ~STORV1.0~ BEGIN
+        READ_LONG 0x34 cb_sale_off READ_LONG 0x38 cb_sale_cnt
+        PATCH_IF cb_sale_cnt > 0 AND cb_sale_off >= 0x9c
+          AND cb_sale_off + cb_sale_cnt * 28 <= BUFFER_LENGTH BEGIN
+          SET cb_removed = 0
+          FOR (cb_i = cb_sale_cnt - 1; cb_i >= 0; --cb_i) BEGIN
+            SET cb_entry = cb_sale_off + cb_i * 28
+            READ_ASCII cb_entry cb_res (8) NULL
+            PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~SCRL07~ BEGIN
+              DELETE_BYTES cb_entry 28
+              SET cb_removed += 1
+            END
+          END
+          PATCH_IF cb_removed > 0 BEGIN
+            SET cb_delta = cb_removed * 28
+            WRITE_LONG 0x38 (cb_sale_cnt - cb_removed)
+            PATCH_FOR_EACH cb_field IN 0x2c 0x4c 0x70 BEGIN
+              READ_LONG cb_field cb_off
+              PATCH_IF cb_off > cb_sale_off BEGIN
+                WRITE_LONG cb_field (cb_off - cb_delta)
+              END
+            END
+          END
+        END
+      END
+    END
+  BUT_ONLY
+
+  COPY_EXISTING_REGEXP GLOB ~^.+\.are$~ ~override~
+    PATCH_IF BUFFER_LENGTH >= 0x11c BEGIN
+      READ_ASCII 0 cb_sig (8)
+      PATCH_IF ~%cb_sig%~ STRING_EQUAL ~AREAV1.0~ BEGIN
+        READ_SHORT 0x76 cb_items_cnt READ_LONG 0x78 cb_items_off
+        PATCH_IF cb_items_cnt > 0 AND cb_items_off >= 0x11c
+          AND cb_items_off + cb_items_cnt * 20 <= BUFFER_LENGTH BEGIN
+          FOR (cb_i = 0; cb_i < cb_items_cnt; ++cb_i) BEGIN
+            SET cb_entry = cb_items_off + cb_i * 20
+            READ_ASCII cb_entry cb_res (8) NULL
+            PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~SCRL07~ BEGIN
+              WRITE_ASCII cb_entry ~POTN33~ #8
+            END
+          END
+        END
+      END
+    END
+  BUT_ONLY
+
+  COPY_EXISTING_REGEXP GLOB ~^.+\.cre$~ ~override~
+    PATCH_IF BUFFER_LENGTH >= 0x2d4 BEGIN
+      READ_ASCII 0 cb_sig (8)
+      READ_BYTE 0x270 cb_ea
+      PATCH_IF ~%cb_sig%~ STRING_EQUAL ~CRE V1.0~ AND cb_ea >= 31 BEGIN
+        READ_LONG 0x2bc cb_items_off READ_LONG 0x2c0 cb_items_cnt
+        PATCH_IF cb_items_cnt > 0 AND cb_items_off >= 0x2d4
+          AND cb_items_off + cb_items_cnt * 20 <= BUFFER_LENGTH BEGIN
+          SET cb_is_gift_npc = (~%SOURCE_RES%~ STRING_EQUAL_CASE ~BENTAN~ OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~HAFIZ~)
+          FOR (cb_i = 0; cb_i < cb_items_cnt; ++cb_i) BEGIN
+            SET cb_entry = cb_items_off + cb_i * 20
+            READ_ASCII cb_entry cb_res (8) NULL
+            PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~SCRL07~ BEGIN
+              PATCH_IF cb_is_gift_npc BEGIN
+                WRITE_ASCII cb_entry ~POTN33~ #8
+              END ELSE BEGIN
+                READ_LONG (cb_entry + 16) cb_flags
+                WRITE_LONG (cb_entry + 16) (cb_flags BOR 0x0a)
+              END
+            END
+          END
+        END
+      END
+    END
+  BUT_ONLY
+
+  ACTION_IF FILE_EXISTS_IN_GAME ~HAFIZ.DLG~ BEGIN
+    COPY_EXISTING ~HAFIZ.DLG~ ~override~
+      PATCH_IF BUFFER_LENGTH > 0 BEGIN
+        DECOMPILE_AND_PATCH BEGIN
+          REPLACE_TEXTUALLY CASE_INSENSITIVE ~"SCRL07"~ ~"POTN33"~
+        END
+      END
+    BUT_ONLY
+  END
+
+  COPY_EXISTING_REGEXP GLOB ~^fl[0-9]+t[0-9]+\.bcs$~ ~override~
+    PATCH_IF BUFFER_LENGTH > 0 BEGIN
+      DECOMPILE_AND_PATCH BEGIN
+        REPLACE_TEXTUALLY CASE_INSENSITIVE ~"SCRL07"~ ~"POTN33"~
+      END
+    END
+  BUT_ONLY IF_EXISTS
+END

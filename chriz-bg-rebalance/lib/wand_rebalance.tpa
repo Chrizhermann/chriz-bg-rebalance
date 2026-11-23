@@ -1,0 +1,936 @@
+// Component 225: Complete First-Draft Wand Rebalance (We Overwrite).
+// Turns wands from instant 50-100 charge spamming tools into scroll-like
+// multi-charge utility items:
+// - Real spell casting speed & aura cooldown (op146/op148 p2=0)
+// - Finite 1-5 charges per ability, depletion=1 (vanishes when empty)
+// - Split tiers: Wand of Monster Summoning I-IV & Lesser/Greater Paralyzation
+// - Wand of Fire Fireball = 5d6 fire, zero flat bonus, Save vs. Breath for half
+// - No recharging (IRENBRCH/IRENPRCE fixed dep=3->1, STO inf=0/stock<=1, + EEex CBRWND)
+// - Tiered STO/ARE/CRE/CIR fl*t*.bcs scarcity (incl. 1-charge BG1 trump cards)
+// Preserves whitelisted Category-35 plot/quest items, rods, kits, and bard flutes.
+
+INCLUDE ~chriz-bg-rebalance/lib/sr_bracers.tpa~
+
+<<<<<<<< .../cbwr-blank.spl
+>>>>>>>>
+
+<<<<<<<< .../cbwr-blank.itm
+>>>>>>>>
+
+// Allocate / overwrite a helper SPL V1 in override with a single ability and
+// the given effect payload (binary 48-byte records).
+DEFINE_ACTION_FUNCTION cbwr_write_spl
+  INT_VAR spl_type = 1
+          school = 6
+          spl_level = 3
+          ability_target = 1
+          range = 40
+          speed = 3
+          projectile = 1
+  STR_VAR res = ~~
+          effects_blob = ~~
+          donor_for_icons = ~~
+BEGIN
+  ACTION_TO_UPPER res
+  ACTION_IF FILE_EXISTS_IN_GAME ~%res%.SPL~ BEGIN
+    COPY_EXISTING ~%res%.SPL~ ~override/%res%.SPL~
+      DELETE_BYTES 0 BUFFER_LENGTH
+  END ELSE BEGIN
+    COPY ~.../cbwr-blank.spl~ ~override/%res%.SPL~
+  END
+  COPY_EXISTING ~%res%.SPL~ ~override/%res%.SPL~
+    INSERT_BYTES 0 0x72
+    WRITE_ASCII 0 ~SPL V1  ~ #8
+    WRITE_LONG 0x08 0 - 1
+    WRITE_LONG 0x0c 0 - 1
+    WRITE_LONG 0x50 0 - 1
+    WRITE_LONG 0x54 0 - 1
+    WRITE_SHORT 0x1c spl_type
+    WRITE_BYTE 0x25 school
+    WRITE_LONG 0x34 spl_level
+    WRITE_LONG 0x64 0x72
+    WRITE_SHORT 0x68 0
+    WRITE_LONG 0x6a 0x72
+    SET cb_stride = 40 LPM cbrsb_read
+    LPM cbrsb_ensure_ability
+    SPRINT $cb_effects(~0~) ~%effects_blob%~
+    SPRINT cb_raw $cb_headers(~0~)
+    INNER_PATCH_SAVE $cb_headers(~0~) ~%cb_raw%~ BEGIN
+      WRITE_BYTE 0 1
+      WRITE_BYTE 2 2
+      WRITE_BYTE 12 ability_target
+      WRITE_BYTE 13 1
+      WRITE_SHORT 14 range
+      WRITE_SHORT 16 1
+      WRITE_SHORT 18 speed
+      WRITE_SHORT 38 projectile
+    END
+    LPM cbrsb_write
+    PATCH_IF NOT (~%donor_for_icons%~ STRING_EQUAL ~~) AND FILE_EXISTS_IN_GAME ~%donor_for_icons%.SPL~ BEGIN
+      SPRINT cb_me ~%res%~
+      INNER_ACTION BEGIN
+        COPY_EXISTING - ~%donor_for_icons%.SPL~ ~override~
+          PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+            READ_ASCII 0x3a cb_sicon (8)
+            READ_SHORT 0x22 cb_sanim
+          END ELSE BEGIN
+            SPRINT cb_sicon ~~
+            SET cb_sanim = 0
+          END
+      END
+      WRITE_ASCIIE 0x3a ~%cb_sicon%~ #8
+      WRITE_SHORT 0x22 cb_sanim
+    END
+  BUT_ONLY
+END
+
+// Append one 48-byte IE effect block onto an existing binary effect buffer.
+DEFINE_PATCH_FUNCTION cbwr_add_fx
+  INT_VAR op = 0
+          tgt = 2
+          pw = 3
+          p1 = 0
+          p2 = 0
+          tim = 0
+          rd = 1
+          dur = 0
+          prob1 = 100
+          prob2 = 0
+          dice_num = 0
+          dice_size = 0
+          save_type = 0
+          save_bonus = 0
+          special = 0
+  STR_VAR buf = ~~
+          res = ~~
+  RET buf
+BEGIN
+  INNER_PATCH_SAVE buf ~%buf%~ BEGIN
+    SET at = BUFFER_LENGTH
+    INSERT_BYTES at 48
+    WRITE_SHORT at op
+    WRITE_BYTE (at + 2) tgt
+    WRITE_BYTE (at + 3) pw
+    WRITE_LONG (at + 4) p1
+    WRITE_LONG (at + 8) p2
+    WRITE_BYTE (at + 12) tim
+    WRITE_BYTE (at + 13) rd
+    WRITE_LONG (at + 14) dur
+    WRITE_BYTE (at + 18) prob1
+    WRITE_BYTE (at + 19) prob2
+    WRITE_ASCIIE (at + 20) ~%res%~ #8
+    WRITE_LONG (at + 28) dice_num
+    WRITE_LONG (at + 32) dice_size
+    WRITE_LONG (at + 36) save_type
+    WRITE_LONG (at + 40) save_bonus
+    WRITE_LONG (at + 44) special
+  END
+END
+
+// Clone or create a wand ITM cleanly without failing when donor is absent.
+DEFINE_ACTION_FUNCTION cbwr_ensure_wand_clone
+  INT_VAR fallback_usability = 0x20625e80
+  STR_VAR target_itm = ~~
+          donor_itm = ~~
+BEGIN
+  ACTION_TO_UPPER target_itm
+  ACTION_IF NOT (~%donor_itm%~ STRING_EQUAL_CASE ~%target_itm%~) BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%donor_itm%.ITM~ BEGIN
+      COPY_EXISTING ~%donor_itm%.ITM~ ~override/%target_itm%.ITM~
+    END ELSE BEGIN
+      COPY ~.../cbwr-blank.itm~ ~override/%target_itm%.ITM~
+        INSERT_BYTES 0 0x72
+        WRITE_ASCII 0 ~ITM V1  ~ #8
+        WRITE_LONG 0x08 0 - 1
+        WRITE_LONG 0x0c 0 - 1
+        WRITE_SHORT 0x1c 35
+        WRITE_LONG 0x1e fallback_usability
+        WRITE_SHORT 0x38 1
+        WRITE_LONG 0x64 0x72
+        WRITE_SHORT 0x68 0
+        WRITE_LONG 0x6a 0x72
+    END
+  END
+END
+
+// Patch a single-ability (or first-ability) combat wand to use op146/op148 p2=0,
+// finite charges, depletion=1, price, usability guard, and optional icon/description.
+DEFINE_ACTION_FUNCTION cbwr_configure_wand
+  INT_VAR price = 1500
+          max_charges = 3
+          ab_target = 4
+          range = 40
+          caster_lvl = 5
+          spell_lvl = 3
+          use_point_op = 1
+          fix_usability = 0
+          arcane_usability = 0x20625e80
+  STR_VAR itm_res = ~~
+          cast_spell = ~~
+          title = ~~
+          desc = ~~
+BEGIN
+  ACTION_TO_UPPER itm_res
+  ACTION_TO_UPPER cast_spell
+  ACTION_IF FILE_EXISTS_IN_GAME ~%itm_res%.ITM~ BEGIN
+    COPY_EXISTING ~%itm_res%.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        WRITE_LONG 0x34 price
+        PATCH_IF fix_usability BEGIN
+          READ_LONG 0x1e cur_use
+          PATCH_IF cur_use = 0 BEGIN
+            WRITE_LONG 0x1e arcane_usability
+          END
+        END
+        SET cb_stride = 56 LPM cbrsb_read
+        PATCH_IF cb_readable BEGIN
+          LPM cbrsb_ensure_ability
+          SPRINT fx_out ~~
+          INNER_PATCH ~%fx_out%~ BEGIN
+            LPF cbwr_add_fx
+              INT_VAR op = (use_point_op ? 148 : 146)
+                      tgt = (use_point_op ? 1 : 2)
+                      pw = spell_lvl
+                      p1 = caster_lvl
+                      p2 = 0
+                      tim = 1
+                      rd = 0
+              STR_VAR buf = EVAL ~%fx_out%~ res = EVAL ~%cast_spell%~
+              RET fx_out = buf
+            END
+          END
+          SPRINT $cb_effects(~0~) ~%fx_out%~
+          SPRINT cb_raw $cb_headers(~0~)
+          INNER_PATCH_SAVE $cb_headers(~0~) ~%cb_raw%~ BEGIN
+            WRITE_BYTE 0 3
+            WRITE_BYTE 1 1
+            WRITE_BYTE 2 3
+            WRITE_BYTE 12 ab_target
+            WRITE_BYTE 13 1
+            WRITE_SHORT 14 range
+            WRITE_SHORT 18 0
+            WRITE_SHORT 34 max_charges
+            WRITE_SHORT 36 1 // depletion = 1 (vanishes at 0 charges)
+          END
+          SET cb_na = 1
+          LPM cbrsb_write
+        END
+        PATCH_IF NOT (~%title%~ STRING_EQUAL ~~) AND ~%EE_LANGUAGE%~ STRING_EQUAL_CASE ~en_us~ BEGIN
+          SAY NAME2 ~%title%~
+        END
+        PATCH_IF NOT (~%desc%~ STRING_EQUAL ~~) AND ~%EE_LANGUAGE%~ STRING_EQUAL_CASE ~en_us~ BEGIN
+          SAY IDENTIFIED_DESC ~%desc%~
+        END
+      END
+    BUT_ONLY
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbr_install_wand_rebalance
+BEGIN
+  // 0. Resolve arcane wand usability flags from WAND05 if available.
+  OUTER_SET cbwr_arcane_use = 0x20625e80
+  ACTION_IF FILE_EXISTS_IN_GAME ~WAND05.ITM~ BEGIN
+    COPY_EXISTING - ~WAND05.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        READ_LONG 0x1e u
+        PATCH_IF u != 0 BEGIN SET cbwr_arcane_use = u END
+      END
+  END
+
+  // 1. Resolve spell projectiles safely across SR / chriz-bg-magic / vanilla.
+  OUTER_SET proj_fireball = 38
+  ACTION_IF FILE_EXISTS_IN_GAME ~SPWI304.SPL~ BEGIN
+    COPY_EXISTING - ~SPWI304.SPL~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        READ_LONG 0x64 ao READ_SHORT 0x68 na
+        PATCH_IF na > 0 AND ao + 40 <= BUFFER_LENGTH BEGIN READ_SHORT (ao + 0x26) proj_fireball END
+      END
+  END ELSE ACTION_IF FILE_EXISTS_IN_GAME ~WAND05.ITM~ BEGIN
+    COPY_EXISTING - ~WAND05.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        READ_LONG 0x64 ao READ_SHORT 0x68 na
+        PATCH_IF na > 1 AND ao + 112 <= BUFFER_LENGTH BEGIN READ_SHORT (ao + 56 + 0x2a) proj_fireball END
+      END
+  END
+
+  OUTER_SET proj_scorcher = 1
+  ACTION_IF FILE_EXISTS_IN_GAME ~SPWI217.SPL~ BEGIN
+    COPY_EXISTING - ~SPWI217.SPL~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        READ_LONG 0x64 ao READ_SHORT 0x68 na
+        PATCH_IF na > 0 AND ao + 40 <= BUFFER_LENGTH BEGIN READ_SHORT (ao + 0x26) proj_scorcher END
+      END
+  END ELSE ACTION_IF FILE_EXISTS_IN_GAME ~WAND05.ITM~ BEGIN
+    COPY_EXISTING - ~WAND05.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        READ_LONG 0x64 ao READ_SHORT 0x68 na
+        PATCH_IF na > 0 AND ao + 56 <= BUFFER_LENGTH BEGIN READ_SHORT (ao + 0x2a) proj_scorcher END
+      END
+  END
+
+  OUTER_SET proj_fear = 1
+  ACTION_IF FILE_EXISTS_IN_GAME ~SPWI205.SPL~ BEGIN
+    COPY_EXISTING - ~SPWI205.SPL~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        READ_LONG 0x64 ao READ_SHORT 0x68 na
+        PATCH_IF na > 0 AND ao + 40 <= BUFFER_LENGTH BEGIN READ_SHORT (ao + 0x26) proj_fear END
+      END
+  END
+
+  OUTER_SET proj_frost = 1
+  ACTION_IF FILE_EXISTS_IN_GAME ~WAND06.ITM~ BEGIN
+    COPY_EXISTING - ~WAND06.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        READ_LONG 0x64 ao READ_SHORT 0x68 na
+        PATCH_IF na > 0 AND ao + 56 <= BUFFER_LENGTH BEGIN READ_SHORT (ao + 0x2a) proj_frost END
+      END
+  END
+
+  // 2. Build clean helper SPLs for Wands that need custom nerfed stats / cast speed.
+  // CBRWN05A: 5d6 Fireball, zero flat bonus, Save vs. Breath for half (special=0x100), Speed 3.
+  OUTER_SPRINT fx ~~
+  OUTER_PATCH ~%fx%~ BEGIN
+    LPF cbwr_add_fx INT_VAR op = 12 tgt = 2 pw = 3 p1 = 0 p2 = 0x80000 tim = 1 rd = 1 dice_num = 5 dice_size = 6 save_type = 2 save_bonus = 0 special = 0x100 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+  END
+  LAF cbwr_write_spl INT_VAR spl_level = 3 ability_target = 4 range = 40 speed = 3 projectile = proj_fireball STR_VAR res = ~CBRWN05A~ effects_blob = EVAL ~%fx%~ donor_for_icons = ~SPWI304~ END
+
+  // CBRWN05B: 4d6 Agannazar's Scorcher, zero flat bonus, Save vs. Breath for half, Speed 2.
+  OUTER_SPRINT fx ~~
+  OUTER_PATCH ~%fx%~ BEGIN
+    LPF cbwr_add_fx INT_VAR op = 12 tgt = 2 pw = 2 p1 = 0 p2 = 0x80000 tim = 1 rd = 1 dice_num = 4 dice_size = 6 save_type = 2 save_bonus = 0 special = 0x100 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+  END
+  LAF cbwr_write_spl INT_VAR spl_level = 2 ability_target = 1 range = 20 speed = 2 projectile = proj_scorcher STR_VAR res = ~CBRWN05B~ effects_blob = EVAL ~%fx%~ donor_for_icons = ~SPWI217~ END
+
+  // CBRWN04P: Lesser Paralyzation (Hold Humanoid 3 rounds, Save vs. Spell +0, Speed 4).
+  OUTER_SPRINT fx ~~
+  OUTER_PATCH ~%fx%~ BEGIN
+    LPF cbwr_add_fx INT_VAR op = 175 tgt = 2 pw = 3 p1 = 1 p2 = 2 tim = 0 rd = 1 dur = 18 save_type = 1 save_bonus = 0 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    LPF cbwr_add_fx INT_VAR op = 142 tgt = 2 pw = 3 p2 = 13 tim = 0 rd = 1 dur = 18 save_type = 1 save_bonus = 0 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+  END
+  LAF cbwr_write_spl INT_VAR spl_level = 3 school = 4 ability_target = 1 range = 30 speed = 4 projectile = 1 STR_VAR res = ~CBRWN04P~ effects_blob = EVAL ~%fx%~ donor_for_icons = ~SPWI306~ END
+
+  // CBRWN04M: Greater Paralyzation (4 rounds, Save vs. Spell +0 — no -4 penalty!, Speed 5).
+  OUTER_SPRINT fx ~~
+  ACTION_IF FILE_EXISTS_IN_GAME ~WAND04.ITM~ BEGIN
+    COPY_EXISTING - ~WAND04.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        READ_LONG 0x64 ao READ_SHORT 0x68 na READ_LONG 0x6a fo
+        PATCH_IF na > 0 AND ao + 56 <= BUFFER_LENGTH BEGIN
+          READ_SHORT (ao + 0x1e) nfx READ_SHORT (ao + 0x20) ffx
+          FOR (k = 0; k < nfx; ++k) BEGIN
+            SET eo = fo + (ffx + k) * 48
+            PATCH_IF eo + 48 <= BUFFER_LENGTH BEGIN
+              READ_SHORT eo eop READ_LONG (eo + 4) ep1 READ_LONG (eo + 8) ep2
+              PATCH_IF eop = 324 BEGIN
+                LPF cbwr_add_fx INT_VAR op = 324 tgt = 2 pw = 0 p1 = ep1 p2 = ep2 tim = 0 rd = 1 save_type = 0 save_bonus = 0 STR_VAR buf = EVAL ~%fx%~ res = ~CBRWN04M~ RET fx = buf END
+              END
+            END
+          END
+        END
+      END
+  END
+  OUTER_PATCH ~%fx%~ BEGIN
+    LPF cbwr_add_fx INT_VAR op = 45 tgt = 2 pw = 4 p1 = 0 p2 = 0 tim = 0 rd = 1 dur = 24 save_type = 1 save_bonus = 0 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    LPF cbwr_add_fx INT_VAR op = 142 tgt = 2 pw = 4 p2 = 55 tim = 0 rd = 1 dur = 24 save_type = 1 save_bonus = 0 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+  END
+  LAF cbwr_write_spl INT_VAR spl_level = 4 school = 4 ability_target = 1 range = 30 speed = 5 projectile = 1 STR_VAR res = ~CBRWN04M~ effects_blob = EVAL ~%fx%~ donor_for_icons = ~SPWI411~ END
+
+  // CBRWN02: Fear (3 rounds, Save vs. Spell +0, Speed 3).
+  OUTER_SPRINT fx ~~
+  OUTER_PATCH ~%fx%~ BEGIN
+    LPF cbwr_add_fx INT_VAR op = 24 tgt = 2 pw = 2 tim = 0 rd = 1 dur = 18 save_type = 1 save_bonus = 0 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    LPF cbwr_add_fx INT_VAR op = 142 tgt = 2 pw = 2 p2 = 36 tim = 0 rd = 1 dur = 18 save_type = 1 save_bonus = 0 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+  END
+  LAF cbwr_write_spl INT_VAR spl_level = 2 school = 4 ability_target = 4 range = 30 speed = 3 projectile = proj_fear STR_VAR res = ~CBRWN02~ effects_blob = EVAL ~%fx%~ donor_for_icons = ~SPWI205~ END
+
+  // CBRWN06: Frost (6d6 cold, Save vs. Breath for half, Speed 4).
+  OUTER_SPRINT fx ~~
+  OUTER_PATCH ~%fx%~ BEGIN
+    LPF cbwr_add_fx INT_VAR op = 12 tgt = 2 pw = 4 p1 = 0 p2 = 0x20000 tim = 1 rd = 1 dice_num = 6 dice_size = 6 save_type = 2 save_bonus = 0 special = 0x100 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+  END
+  LAF cbwr_write_spl INT_VAR spl_level = 4 school = 6 ability_target = 1 range = 30 speed = 4 projectile = proj_frost STR_VAR res = ~CBRWN06~ effects_blob = EVAL ~%fx%~ END
+
+  // CBRWN11: Heavens (6d8 fire, Save vs. Spell for half, Speed 5).
+  OUTER_SPRINT fx ~~
+  OUTER_PATCH ~%fx%~ BEGIN
+    LPF cbwr_add_fx INT_VAR op = 12 tgt = 2 pw = 5 p1 = 0 p2 = 0x80000 tim = 1 rd = 1 dice_num = 6 dice_size = 8 save_type = 1 save_bonus = 0 special = 0x100 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+  END
+  LAF cbwr_write_spl INT_VAR spl_type = 2 spl_level = 5 school = 6 ability_target = 1 range = 40 speed = 5 projectile = 1 STR_VAR res = ~CBRWN11~ effects_blob = EVAL ~%fx%~ donor_for_icons = ~SPPR503~ END
+
+  // CBRWN19: Cursing (Blind/Deaf/Silence 4 rounds, Save vs. Spell +0, Speed 4).
+  OUTER_SPRINT fx ~~
+  OUTER_PATCH ~%fx%~ BEGIN
+    LPF cbwr_add_fx INT_VAR op = 74 tgt = 2 pw = 3 tim = 0 rd = 1 dur = 24 save_type = 1 save_bonus = 0 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    LPF cbwr_add_fx INT_VAR op = 80 tgt = 2 pw = 3 tim = 0 rd = 1 dur = 24 save_type = 1 save_bonus = 0 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    LPF cbwr_add_fx INT_VAR op = 38 tgt = 2 pw = 3 tim = 0 rd = 1 dur = 24 save_type = 1 save_bonus = 0 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+  END
+  LAF cbwr_write_spl INT_VAR spl_level = 3 school = 4 ability_target = 1 range = 30 speed = 4 projectile = 1 STR_VAR res = ~CBRWN19~ effects_blob = EVAL ~%fx%~ END
+
+  // Fallbacks for vanilla spells if missing in a synthetic fixture.
+  OUTER_SPRINT mm_spell ~SPWI112~
+  ACTION_IF NOT FILE_EXISTS_IN_GAME ~SPWI112.SPL~ BEGIN
+    OUTER_SPRINT fx ~~
+    OUTER_PATCH ~%fx%~ BEGIN
+      LPF cbwr_add_fx INT_VAR op = 12 tgt = 2 pw = 1 p1 = 3 p2 = 0x400000 tim = 1 rd = 1 dice_num = 3 dice_size = 4 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    END
+    LAF cbwr_write_spl INT_VAR spl_level = 1 school = 6 ability_target = 1 range = 40 speed = 1 projectile = 1 STR_VAR res = ~CBRWN03~ effects_blob = EVAL ~%fx%~ END
+    OUTER_SPRINT mm_spell ~CBRWN03~
+  END
+
+  OUTER_SPRINT lbolt_spell ~SPWI308~
+  ACTION_IF NOT FILE_EXISTS_IN_GAME ~SPWI308.SPL~ BEGIN
+    OUTER_SPRINT fx ~~
+    OUTER_PATCH ~%fx%~ BEGIN
+      LPF cbwr_add_fx INT_VAR op = 12 tgt = 2 pw = 3 p1 = 0 p2 = 0x40000 tim = 1 rd = 1 dice_num = 6 dice_size = 6 save_type = 2 save_bonus = 0 special = 0x100 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    END
+    LAF cbwr_write_spl INT_VAR spl_level = 3 school = 6 ability_target = 1 range = 40 speed = 3 projectile = 1 STR_VAR res = ~CBRWN07~ effects_blob = EVAL ~%fx%~ END
+    OUTER_SPRINT lbolt_spell ~CBRWN07~
+  END
+
+  OUTER_SPRINT sleep_spell ~SPWI116~
+  ACTION_IF NOT FILE_EXISTS_IN_GAME ~SPWI116.SPL~ BEGIN
+    OUTER_SPRINT fx ~~
+    OUTER_PATCH ~%fx%~ BEGIN
+      LPF cbwr_add_fx INT_VAR op = 39 tgt = 2 pw = 1 tim = 0 rd = 1 dur = 30 save_type = 1 save_bonus = 0 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    END
+    LAF cbwr_write_spl INT_VAR spl_level = 1 school = 4 ability_target = 4 range = 30 speed = 2 projectile = 158 STR_VAR res = ~CBRWN08~ effects_blob = EVAL ~%fx%~ END
+    OUTER_SPRINT sleep_spell ~CBRWN08~
+  END
+
+  OUTER_SPRINT cloud_spell ~SPWI502~
+  ACTION_IF NOT FILE_EXISTS_IN_GAME ~SPWI502.SPL~ BEGIN
+    OUTER_SPRINT fx ~~
+    OUTER_PATCH ~%fx%~ BEGIN
+      LPF cbwr_add_fx INT_VAR op = 12 tgt = 2 pw = 5 p1 = 0 p2 = 0x200000 tim = 0 rd = 1 dur = 24 dice_num = 1 dice_size = 10 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    END
+    LAF cbwr_write_spl INT_VAR spl_level = 5 school = 6 ability_target = 4 range = 30 speed = 5 projectile = 158 STR_VAR res = ~CBRWN13~ effects_blob = EVAL ~%fx%~ END
+    OUTER_SPRINT cloud_spell ~CBRWN13~
+  END
+
+  // 3. Resolve Monster Summoning I-IV tiers dynamically (SR vs Vanilla/Magic).
+  OUTER_SPRINT ms1 ~CBRWNMS~
+  OUTER_SPRINT ms2 ~CBRWNMS~
+  OUTER_SPRINT ms3 ~CBRWNMS~
+  OUTER_SPRINT ms4 ~CBRWNMS~
+  ACTION_IF FILE_EXISTS_IN_GAME ~SPWI107.SPL~ BEGIN
+    OUTER_SPRINT ms1 ~SPWI107~
+    ACTION_IF FILE_EXISTS_IN_GAME ~SPWI216.SPL~ BEGIN OUTER_SPRINT ms2 ~SPWI216~ END ELSE BEGIN OUTER_SPRINT ms2 ~SPWI107~ END
+    ACTION_IF FILE_EXISTS_IN_GAME ~SPWI309.SPL~ BEGIN OUTER_SPRINT ms3 ~SPWI309~ END ELSE BEGIN OUTER_SPRINT ms3 ~%ms2%~ END
+    ACTION_IF FILE_EXISTS_IN_GAME ~SPWI423.SPL~ BEGIN
+      OUTER_SPRINT ms4 ~SPWI423~
+    END ELSE ACTION_IF FILE_EXISTS_IN_GAME ~SPWI407.SPL~ BEGIN
+      OUTER_SPRINT ms4 ~SPWI407~
+    END ELSE BEGIN
+      OUTER_SPRINT ms4 ~%ms3%~
+    END
+  END ELSE ACTION_IF FILE_EXISTS_IN_GAME ~SPWI309.SPL~ BEGIN
+    OUTER_SPRINT ms1 ~SPWI309~
+    OUTER_SPRINT ms2 ~SPWI309~
+    ACTION_IF FILE_EXISTS_IN_GAME ~SPWI407.SPL~ BEGIN OUTER_SPRINT ms3 ~SPWI407~ END ELSE BEGIN OUTER_SPRINT ms3 ~SPWI309~ END
+    ACTION_IF FILE_EXISTS_IN_GAME ~SPWI504.SPL~ BEGIN OUTER_SPRINT ms4 ~SPWI504~ END ELSE BEGIN OUTER_SPRINT ms4 ~%ms3%~ END
+  END ELSE BEGIN
+    OUTER_SPRINT fx ~~
+    OUTER_PATCH ~%fx%~ BEGIN
+      LPF cbwr_add_fx INT_VAR op = 127 tgt = 2 pw = 3 p1 = 6 p2 = 1 tim = 0 rd = 1 dur = 30 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    END
+    LAF cbwr_write_spl INT_VAR spl_level = 3 school = 2 ability_target = 4 range = 25 speed = 6 projectile = 1 STR_VAR res = ~CBRWNMS~ effects_blob = EVAL ~%fx%~ END
+  END
+
+  // Build 4 Monster Summoning wand items.
+  LAF cbwr_ensure_wand_clone INT_VAR fallback_usability = cbwr_arcane_use STR_VAR target_itm = ~CBRWNM1~ donor_itm = ~WAND10~ END
+  LAF cbwr_ensure_wand_clone INT_VAR fallback_usability = cbwr_arcane_use STR_VAR target_itm = ~CBRWNM2~ donor_itm = ~WAND10~ END
+  LAF cbwr_ensure_wand_clone INT_VAR fallback_usability = cbwr_arcane_use STR_VAR target_itm = ~CBRWNM4~ donor_itm = ~WAND10~ END
+
+  LAF cbwr_configure_wand INT_VAR price = 1200 max_charges = 3 ab_target = 4 range = 25 caster_lvl = 5 spell_lvl = 2 use_point_op = 1 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~CBRWNM1~ cast_spell = EVAL ~%ms1%~
+    title = ~Wand of Monster Summoning I~
+    desc = ~This lesser summoning wand calls forth modest creatures equivalent to a low-level Monster Summoning spell. Like a multi-charge scroll, using it consumes a round's casting aura and is interruptible. Once expended, the wand crumbles to dust and cannot be recharged.
+
+STATISTICS:
+
+Charge abilities:
+– Summons low-level monsters (%ms1%) as a 5th-level caster (3 charges, cannot recharge)
+
+Weight: 1~
+  END
+  LAF cbwr_configure_wand INT_VAR price = 1800 max_charges = 2 ab_target = 4 range = 25 caster_lvl = 7 spell_lvl = 3 use_point_op = 1 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~CBRWNM2~ cast_spell = EVAL ~%ms2%~
+    title = ~Wand of Monster Summoning II~
+    desc = ~This wand summons mid-tier creatures comparable to a 2nd-tier Monster Summoning spell. Activating it takes a full casting cycle and can be interrupted. When its charges expire, it vanishes permanently.
+
+STATISTICS:
+
+Charge abilities:
+– Summons creatures (%ms2%) as a 7th-level caster (2 charges, cannot recharge)
+
+Weight: 1~
+  END
+  LAF cbwr_configure_wand INT_VAR price = 2400 max_charges = 2 ab_target = 4 range = 25 caster_lvl = 7 spell_lvl = 4 use_point_op = 1 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~WAND10~ cast_spell = EVAL ~%ms3%~
+    title = ~Wand of Monster Summoning III~
+    desc = ~This rare wand calls allied creatures equivalent to a 3rd-tier Monster Summoning spell. Activating it requires normal spellcasting time and aura recovery, and can be disrupted by damage. Its finite charges cannot be replenished.
+
+STATISTICS:
+
+Charge abilities:
+– Summons creatures (%ms3%) as a 7th-level caster (2 charges, cannot recharge)
+
+Weight: 1~
+  END
+  LAF cbwr_configure_wand INT_VAR price = 3200 max_charges = 2 ab_target = 4 range = 25 caster_lvl = 9 spell_lvl = 5 use_point_op = 1 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~CBRWNM4~ cast_spell = EVAL ~%ms4%~
+    title = ~Wand of Monster Summoning IV~
+    desc = ~Found only in the hands of seasoned mages and high-level vaults, this wand summons formidable allies akin to an advanced Monster Summoning spell. Activating it takes a full casting cycle and vanishes forever when expended.
+
+STATISTICS:
+
+Charge abilities:
+– Summons powerful creatures (%ms4%) as a 9th-level caster (2 charges, cannot recharge)
+
+Weight: 1~
+  END
+
+  // 4. Build 2-Tier Paralyzation Wands (Lesser vs Greater).
+  LAF cbwr_ensure_wand_clone INT_VAR fallback_usability = cbwr_arcane_use STR_VAR target_itm = ~CBRWN04L~ donor_itm = ~WAND04~ END
+  LAF cbwr_configure_wand INT_VAR price = 1400 max_charges = 3 ab_target = 1 range = 30 caster_lvl = 5 spell_lvl = 3 use_point_op = 0 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~CBRWN04L~ cast_spell = ~CBRWN04P~
+    title = ~Lesser Wand of Paralyzation~
+    desc = ~This lesser wand channels a targeted Hold Person ray with normal spellcasting speed. A single humanoid target must make a Save vs. Spell (no penalty) or be held immobile for 3 rounds. It vanishes at 0 charges and cannot be recharged.
+
+STATISTICS:
+
+Charge abilities:
+– Hold Humanoid (Save vs. Spell negates, Duration: 3 rounds, Casting Time: 4, 3 charges)
+
+Weight: 1~
+  END
+  LAF cbwr_configure_wand INT_VAR price = 2200 max_charges = 3 ab_target = 1 range = 30 caster_lvl = 7 spell_lvl = 4 use_point_op = 0 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~WAND04~ cast_spell = ~CBRWN04M~
+    title = ~Wand of Paralyzation~
+    desc = ~This wand fires a paralyzing ray with normal casting time. A living, non-undead target must make a Save vs. Spell (at no penalty) or become stunned for 4 rounds. Vanishes when its charges are spent.
+
+STATISTICS:
+
+Charge abilities:
+– Paralyze creature (Save vs. Spell negates, Duration: 4 rounds, Casting Time: 5, 3 charges)
+
+Weight: 1~
+  END
+
+  // 5. Rebalance all remaining combat wands cleanly.
+  // WAND05: Wand of Fire — Fireball (5d6, no bonus, Save vs. Breath half, Speed 3, 4 chg)
+  //         & Agannazar's Scorcher (4d6, no bonus, Save vs. Breath half, Speed 2, 4 chg)
+  ACTION_IF FILE_EXISTS_IN_GAME ~WAND05.ITM~ BEGIN
+    COPY_EXISTING ~WAND05.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        WRITE_LONG 0x34 2000
+        SET cb_stride = 56 LPM cbrsb_read
+        PATCH_IF cb_readable BEGIN
+          LPM cbrsb_ensure_ability
+          SPRINT cb_icon0 ~~
+          SPRINT cb_raw0 $cb_headers(~0~)
+          INNER_PATCH ~%cb_raw0%~ BEGIN READ_ASCII 4 cb_icon0 (8) END
+          SPRINT cb_icon1 ~%cb_icon0%~
+          PATCH_IF cb_na > 1 BEGIN
+            SPRINT cb_raw1 $cb_headers(~1~)
+            INNER_PATCH ~%cb_raw1%~ BEGIN READ_ASCII 4 cb_icon1 (8) END
+          END
+          // Ability 0: Fireball (5d6 fire, zero bonus)
+          SPRINT fx0 ~~
+          LPF cbwr_add_fx INT_VAR op = 148 tgt = 1 pw = 3 p1 = 5 p2 = 0 tim = 1 rd = 0 STR_VAR buf = EVAL ~%fx0%~ res = ~CBRWN05A~ RET fx0 = buf END
+          SPRINT $cb_effects(~0~) ~%fx0%~
+          INNER_PATCH_SAVE $cb_headers(~0~) ~%cb_raw0%~ BEGIN
+            WRITE_BYTE 0 3 WRITE_BYTE 1 1 WRITE_BYTE 2 3 WRITE_ASCIIE 4 ~%cb_icon1%~ #8
+            WRITE_BYTE 12 4 WRITE_BYTE 13 1 WRITE_SHORT 14 40 WRITE_SHORT 18 0
+            WRITE_SHORT 34 4 WRITE_SHORT 36 1
+          END
+          // Ability 1: Agannazar's Scorcher (4d6 fire, zero bonus)
+          SPRINT fx1 ~~
+          LPF cbwr_add_fx INT_VAR op = 146 tgt = 2 pw = 2 p1 = 5 p2 = 0 tim = 1 rd = 0 STR_VAR buf = EVAL ~%fx1%~ res = ~CBRWN05B~ RET fx1 = buf END
+          SPRINT $cb_effects(~1~) ~%fx1%~
+          INNER_PATCH_SAVE $cb_headers(~1~) ~%cb_raw0%~ BEGIN
+            WRITE_BYTE 0 3 WRITE_BYTE 1 1 WRITE_BYTE 2 3 WRITE_ASCIIE 4 ~%cb_icon0%~ #8
+            WRITE_BYTE 12 1 WRITE_BYTE 13 1 WRITE_SHORT 14 20 WRITE_SHORT 18 0
+            WRITE_SHORT 34 4 WRITE_SHORT 36 1
+          END
+          SET cb_na = 2
+          LPM cbrsb_write
+        END
+        PATCH_IF ~%EE_LANGUAGE%~ STRING_EQUAL_CASE ~en_us~ BEGIN
+          SAY IDENTIFIED_DESC ~This wand acts like a multi-charge evocation scroll. Both abilities require normal spellcasting time, consume your casting aura, and cannot be recharged once depleted.
+
+STATISTICS:
+
+Charge abilities:
+– Fireball: 5d6 fire damage, no bonus damage (Save vs. Breath for half, Casting Time: 3, 4 charges)
+– Agannazar's Scorcher: 4d6 fire damage (Save vs. Breath for half, Casting Time: 2, 4 charges)
+
+Weight: 1~
+        END
+      END
+    BUT_ONLY
+  END
+
+  LAF cbwr_configure_wand INT_VAR price = 1400 max_charges = 3 ab_target = 4 range = 30 caster_lvl = 5 spell_lvl = 2 use_point_op = 1 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~WAND02~ cast_spell = ~CBRWN02~
+    desc = ~Casts Horror (3 rounds, Save vs. Spell negates at no penalty, Casting Time: 3, 3 charges). Cannot be recharged.~ END
+  LAF cbwr_configure_wand INT_VAR price = 1400 max_charges = 3 ab_target = 4 range = 30 caster_lvl = 5 spell_lvl = 2 use_point_op = 1 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~RR#WND01~ cast_spell = ~CBRWN02~
+    desc = ~Casts Horror (3 rounds, Save vs. Spell negates at no penalty, Casting Time: 3, 3 charges). Cannot be recharged.~ END
+
+  LAF cbwr_configure_wand INT_VAR price = 1200 max_charges = 5 ab_target = 1 range = 40 caster_lvl = 5 spell_lvl = 1 use_point_op = 0 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~WAND03~ cast_spell = EVAL ~%mm_spell%~
+    desc = ~Casts Magic Missile as a 5th-level caster (3 missiles, Casting Time: 1, 5 charges). Vanishes when depleted.~ END
+  LAF cbwr_configure_wand INT_VAR price = 1200 max_charges = 5 ab_target = 1 range = 40 caster_lvl = 5 spell_lvl = 1 use_point_op = 0 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~WAND12_~ cast_spell = EVAL ~%mm_spell%~
+    desc = ~Casts Magic Missile as a 5th-level caster (3 missiles, Casting Time: 1, 5 charges). Vanishes when depleted.~ END
+
+  LAF cbwr_configure_wand INT_VAR price = 2000 max_charges = 3 ab_target = 1 range = 30 caster_lvl = 6 spell_lvl = 4 use_point_op = 0 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~WAND06~ cast_spell = ~CBRWN06~
+    desc = ~Casts Frost blast: 6d6 cold damage (Save vs. Breath for half, Casting Time: 4, 3 charges). Cannot be recharged.~ END
+
+  LAF cbwr_configure_wand INT_VAR price = 1800 max_charges = 3 ab_target = 1 range = 40 caster_lvl = 6 spell_lvl = 3 use_point_op = 0 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~WAND07~ cast_spell = EVAL ~%lbolt_spell%~
+    desc = ~Casts Lightning Bolt as a 6th-level caster (Casting Time: 3, 3 charges). Cannot be recharged.~ END
+  LAF cbwr_configure_wand INT_VAR price = 1800 max_charges = 3 ab_target = 1 range = 40 caster_lvl = 6 spell_lvl = 3 use_point_op = 0 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~MISC7N~ cast_spell = EVAL ~%lbolt_spell%~
+    desc = ~Casts Lightning Bolt as a 6th-level caster (Casting Time: 3, 3 charges). Cannot be recharged.~ END
+
+  LAF cbwr_configure_wand INT_VAR price = 1000 max_charges = 4 ab_target = 4 range = 30 caster_lvl = 5 spell_lvl = 1 use_point_op = 1 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~WAND08~ cast_spell = EVAL ~%sleep_spell%~
+    desc = ~Casts Sleep as a 5th-level caster (Casting Time: 2, 4 charges). Restricted to arcane users and vanishes when spent.~ END
+
+  ACTION_IF FILE_EXISTS_IN_GAME ~SPWI415.SPL~ BEGIN
+    LAF cbwr_configure_wand INT_VAR price = 2200 max_charges = 2 ab_target = 1 range = 30 caster_lvl = 7 spell_lvl = 4 use_point_op = 0 fix_usability = 1 arcane_usability = cbwr_arcane_use
+      STR_VAR itm_res = ~WAND09~ cast_spell = ~SPWI415~
+      desc = ~Casts Polymorph Other (Save vs. Polymorph, Casting Time: 4, 2 charges). Vanishes when depleted.~ END
+  END ELSE BEGIN
+    LAF cbwr_configure_wand INT_VAR price = 2200 max_charges = 2 ab_target = 1 range = 30 caster_lvl = 7 spell_lvl = 4 use_point_op = 0 fix_usability = 1 arcane_usability = cbwr_arcane_use
+      STR_VAR itm_res = ~WAND09~ cast_spell = ~CBRWN04P~ END
+  END
+
+  LAF cbwr_configure_wand INT_VAR price = 2200 max_charges = 3 ab_target = 1 range = 40 caster_lvl = 7 spell_lvl = 5 use_point_op = 0 fix_usability = 0
+    STR_VAR itm_res = ~WAND11~ cast_spell = ~CBRWN11~
+    desc = ~Calls down a column of flame for 6d8 fire damage (Save vs. Spell for half, Casting Time: 5, 3 charges). Cannot be recharged.~ END
+  LAF cbwr_configure_wand INT_VAR price = 2200 max_charges = 3 ab_target = 1 range = 40 caster_lvl = 7 spell_lvl = 5 use_point_op = 0 fix_usability = 0
+    STR_VAR itm_res = ~TTWAND~ cast_spell = ~CBRWN11~
+    desc = ~Calls down a column of flame for 6d8 fire damage (Save vs. Spell for half, Casting Time: 5, 3 charges). Cannot be recharged.~ END
+
+  LAF cbwr_configure_wand INT_VAR price = 2600 max_charges = 2 ab_target = 4 range = 30 caster_lvl = 9 spell_lvl = 5 use_point_op = 1 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~WAND13~ cast_spell = EVAL ~%cloud_spell%~
+    desc = ~Casts Cloudkill as a 9th-level caster (Casting Time: 5, 2 charges). Vanishes when expended.~ END
+
+  ACTION_IF FILE_EXISTS_IN_GAME ~SPWI215.SPL~ BEGIN
+    LAF cbwr_configure_wand INT_VAR price = 1000 max_charges = 2 ab_target = 4 range = 30 caster_lvl = 5 spell_lvl = 2 use_point_op = 1 fix_usability = 0
+      STR_VAR itm_res = ~WAND14~ cast_spell = ~SPWI215~
+      desc = ~Web Sack: casts Web as a 5th-level caster (Casting Time: 5, 2 charges). Consumed on use.~ END
+  END
+
+  LAF cbwr_configure_wand INT_VAR price = 1800 max_charges = 3 ab_target = 1 range = 30 caster_lvl = 6 spell_lvl = 3 use_point_op = 0 fix_usability = 1 arcane_usability = cbwr_arcane_use
+    STR_VAR itm_res = ~WAND19~ cast_spell = ~CBRWN19~
+    desc = ~Curses one target with Blindness, Deafness, and Silence for 4 rounds (Save vs. Spell negates, Casting Time: 4, 3 charges). Restricted to arcane users.~ END
+
+  // Wands keeping bespoke multi-effect payloads: enforce usability, normal cast p2=0, finite charges, dep=1.
+  ACTION_FOR_EACH besp_itm IN WAND12 WAND15 WAND18 IRENBRCH IRENPRCE BDWAND01 OHDWAND1 OHNWAND1 BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%besp_itm%.ITM~ BEGIN
+      COPY_EXISTING ~%besp_itm%.ITM~ ~override~
+        PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+          SET want_chg = 3
+          SET want_spd = 3
+          SET want_price = 1800
+          PATCH_IF ~%besp_itm%~ STRING_EQUAL_CASE ~WAND12~ BEGIN SET want_chg = 4 SET want_spd = 3 SET want_price = 2000 END
+          ELSE PATCH_IF ~%besp_itm%~ STRING_EQUAL_CASE ~WAND15~ BEGIN SET want_chg = 5 SET want_spd = 3 SET want_price = 1500 END
+          ELSE PATCH_IF ~%besp_itm%~ STRING_EQUAL_CASE ~WAND18~ BEGIN SET want_chg = 2 SET want_spd = 5 SET want_price = 2800 END
+          ELSE PATCH_IF ~%besp_itm%~ STRING_EQUAL_CASE ~IRENBRCH~ OR ~%besp_itm%~ STRING_EQUAL_CASE ~IRENPRCE~ BEGIN SET want_chg = 2 SET want_spd = 5 SET want_price = 1200 END
+          ELSE PATCH_IF ~%besp_itm%~ STRING_EQUAL_CASE ~BDWAND01~ BEGIN SET want_chg = 2 SET want_spd = 6 SET want_price = 2200 END
+          ELSE PATCH_IF ~%besp_itm%~ STRING_EQUAL_CASE ~OHDWAND1~ BEGIN SET want_chg = 3 SET want_spd = 2 SET want_price = 1400 END
+          ELSE PATCH_IF ~%besp_itm%~ STRING_EQUAL_CASE ~OHNWAND1~ BEGIN SET want_chg = 4 SET want_spd = 3 SET want_price = 1800 END
+          WRITE_LONG 0x34 want_price
+          PATCH_IF ~%besp_itm%~ STRING_EQUAL_CASE ~WAND12~ OR ~%besp_itm%~ STRING_EQUAL_CASE ~OHDWAND1~ BEGIN
+            READ_LONG 0x1e u
+            PATCH_IF u = 0 BEGIN WRITE_LONG 0x1e cbwr_arcane_use END
+          END
+          SET cb_stride = 56 LPM cbrsb_read
+          PATCH_IF cb_readable BEGIN
+            FOR (cb_a = 0; cb_a < cb_na; ++cb_a) BEGIN
+              SPRINT cb_old $cb_effects(~%cb_a%~)
+              SET cb_has_spl_link = 0
+              SPRINT cb_out ~~
+              INNER_PATCH ~%cb_old%~ BEGIN SET cb_n = BUFFER_LENGTH / 48 END
+              FOR (cb_k = 0; cb_k < cb_n; ++cb_k) BEGIN
+                INNER_PATCH ~%cb_old%~ BEGIN
+                  READ_SHORT (cb_k * 48) cb_op
+                  READ_LONG (cb_k * 48 + 8) cb_p2
+                  READ_ASCII (cb_k * 48) cb_rec (48)
+                END
+                PATCH_IF cb_op = 146 OR cb_op = 148 BEGIN
+                  SET cb_has_spl_link = 1
+                  INNER_PATCH_SAVE cb_rec ~%cb_rec%~ BEGIN WRITE_LONG 8 0 END
+                END
+                INNER_PATCH_SAVE cb_out ~%cb_out%~ BEGIN
+                  SET cb_p = BUFFER_LENGTH INSERT_BYTES cb_p 48 WRITE_ASCIIE cb_p ~%cb_rec%~ (48)
+                END
+              END
+              SPRINT $cb_effects(~%cb_a%~) ~%cb_out%~
+              SPRINT cb_raw $cb_headers(~%cb_a%~)
+              INNER_PATCH_SAVE $cb_headers(~%cb_a%~) ~%cb_raw%~ BEGIN
+                WRITE_SHORT 18 (cb_has_spl_link ? 0 : want_spd)
+                WRITE_SHORT 34 want_chg
+                WRITE_SHORT 36 1 // depletion = 1 (fixes IRENBRCH / IRENPRCE daily recharge)
+              END
+            END
+            LPM cbrsb_write
+          END
+          PATCH_IF ~%besp_itm%~ STRING_EQUAL_CASE ~WAND18~ AND ~%EE_LANGUAGE%~ STRING_EQUAL_CASE ~en_us~ BEGIN
+            SAY IDENTIFIED_DESC ~Wand of Spell Striking
+
+Each ability casts with normal spellcasting speed (Breach or Pierce Magic) and cannot be recharged once exhausted.
+
+STATISTICS:
+
+Charge abilities:
+– Breach (2 charges)
+– Pierce Magic (2 charges)
+
+Weight: 1~
+          END
+        END
+      BUT_ONLY
+    END
+  END
+
+  // 6. World Scarcity, Tiered Stores, Chests, Drops, and CIR Scripts.
+  // Lookup table of max charges per combat wand resref.
+  ACTION_DEFINE_ASSOCIATIVE_ARRAY cbwr_max_chg BEGIN
+    ~CBRWNM1~  => 3
+    ~CBRWNM2~  => 2
+    ~WAND10~   => 2
+    ~CBRWNM4~  => 2
+    ~CBRWN04L~ => 3
+    ~WAND04~   => 3
+    ~WAND05~   => 4
+    ~WAND02~   => 3
+    ~RR#WND01~ => 3
+    ~WAND03~   => 5
+    ~WAND12_~  => 5
+    ~WAND06~   => 3
+    ~WAND07~   => 3
+    ~MISC7N~   => 3
+    ~WAND08~   => 4
+    ~WAND09~   => 2
+    ~WAND11~   => 3
+    ~TTWAND~   => 3
+    ~WAND12~   => 4
+    ~WAND13~   => 2
+    ~WAND14~   => 2
+    ~WAND15~   => 5
+    ~WAND18~   => 2
+    ~IRENBRCH~ => 2
+    ~IRENPRCE~ => 2
+    ~WAND19~   => 3
+    ~BDWAND01~ => 2
+    ~OHDWAND1~ => 3
+    ~OHNWAND1~ => 4
+  END
+
+  // 6A. Stores: clear infinite stock, cap stock=1, substitute tiers, clamp charges, dedupe.
+  COPY_EXISTING_REGEXP GLOB ~^.+\.sto$~ ~override~
+    PATCH_IF BUFFER_LENGTH >= 0x9c BEGIN
+      READ_ASCII 0 cb_sig (8)
+      PATCH_IF ~%cb_sig%~ STRING_EQUAL ~STORV1.0~ BEGIN
+        READ_LONG 0x34 cb_sale_off
+        READ_LONG 0x38 cb_sale_cnt
+        PATCH_IF cb_sale_cnt > 0 AND cb_sale_off >= 0x9c
+          AND cb_sale_off + cb_sale_cnt * 28 <= BUFFER_LENGTH BEGIN
+          SET cb_is_bg1_sto = (~%SOURCE_RES%~ STRING_MATCHES_REGEXP ~^\(HIGHHED\|STO0703\|BDBELEG\|BDSORCS\|FRIEN\|BSHOP\)~ = 0)
+          SET cb_is_mid_sto = (~%SOURCE_RES%~ STRING_EQUAL_CASE ~BDSORCSC~ OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~STO0703~)
+          SET cb_is_tob_sto = (~%SOURCE_RES%~ STRING_EQUAL_CASE ~STO3201~ OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~OHNWANME~ OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~25SPELL~ OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~25SPELL2~)
+          PATCH_CLEAR_ARRAY cb_seen_wand
+          SET cb_removed = 0
+          SET cb_touched = 0
+          FOR (cb_i = 0; cb_i < cb_sale_cnt; ++cb_i) BEGIN
+            SET cb_entry = cb_sale_off + cb_i * 28
+            READ_ASCII cb_entry cb_res (8) NULL
+            SPRINT cb_up ~%cb_res%~ TO_UPPER cb_up
+            PATCH_IF VARIABLE_IS_SET $cbwr_max_chg(~%cb_up%~) BEGIN
+              // Tier swap
+              PATCH_IF cb_is_bg1_sto BEGIN
+                PATCH_IF ~%cb_up%~ STRING_EQUAL_CASE ~WAND10~ BEGIN
+                  PATCH_IF cb_is_mid_sto BEGIN
+                    SPRINT cb_up ~CBRWNM2~
+                  END ELSE BEGIN
+                    SPRINT cb_up ~CBRWNM1~
+                  END
+                  WRITE_ASCIIE cb_entry ~%cb_up%~ #8
+                  SET cb_touched = 1
+                END ELSE PATCH_IF ~%cb_up%~ STRING_EQUAL_CASE ~WAND04~ BEGIN
+                  SPRINT cb_up ~CBRWN04L~
+                  WRITE_ASCIIE cb_entry ~%cb_up%~ #8
+                  SET cb_touched = 1
+                END
+              END ELSE PATCH_IF cb_is_tob_sto AND ~%cb_up%~ STRING_EQUAL_CASE ~WAND10~ BEGIN
+                SPRINT cb_up ~CBRWNM4~
+                WRITE_ASCIIE cb_entry ~%cb_up%~ #8
+                SET cb_touched = 1
+              END
+              SET cb_maxc = $cbwr_max_chg(~%cb_up%~)
+              READ_SHORT (cb_entry + 10) cb_c1 READ_SHORT (cb_entry + 12) cb_c2
+              SET cb_new_c1 = (cb_c1 > 0 AND cb_c1 < cb_maxc ? cb_c1 : cb_maxc)
+              WRITE_SHORT (cb_entry + 10) cb_new_c1
+              PATCH_IF ~%cb_up%~ STRING_EQUAL_CASE ~WAND05~ OR ~%cb_up%~ STRING_EQUAL_CASE ~WAND18~ BEGIN
+                SET cb_new_c2 = (cb_c2 > 0 AND cb_c2 < cb_maxc ? cb_c2 : cb_maxc)
+                WRITE_SHORT (cb_entry + 12) cb_new_c2
+              END
+              // Remove infinite flag & cap stock=1
+              READ_LONG (cb_entry + 20) cb_stk READ_LONG (cb_entry + 24) cb_inf
+              PATCH_IF cb_inf != 0 OR cb_stk != 1 BEGIN
+                WRITE_LONG (cb_entry + 20) 1
+                WRITE_LONG (cb_entry + 24) 0
+                SET cb_touched = 1
+              END ELSE PATCH_IF cb_new_c1 != cb_c1 BEGIN
+                SET cb_touched = 1
+              END
+              SET $cb_seen_wand(~%cb_i%~) = 0
+            END
+          END
+          // Deduplicate same-wand duplicates if tier swap created two copies in one shop
+          PATCH_CLEAR_ARRAY cb_res_seen
+          FOR (cb_i = cb_sale_cnt - 1; cb_i >= 0; --cb_i) BEGIN
+            SET cb_entry = cb_sale_off + cb_i * 28
+            READ_ASCII cb_entry cb_res (8) NULL
+            SPRINT cb_up ~%cb_res%~ TO_UPPER cb_up
+            PATCH_IF VARIABLE_IS_SET $cbwr_max_chg(~%cb_up%~) BEGIN
+              PATCH_IF VARIABLE_IS_SET $cb_res_seen(~%cb_up%~) BEGIN
+                DELETE_BYTES cb_entry 28
+                SET cb_removed += 1
+              END ELSE BEGIN
+                SET $cb_res_seen(~%cb_up%~) = 1
+              END
+            END
+          END
+          PATCH_IF cb_removed > 0 BEGIN
+            SET cb_delta = cb_removed * 28
+            WRITE_LONG 0x38 (cb_sale_cnt - cb_removed)
+            PATCH_FOR_EACH cb_field IN 0x2c 0x4c 0x70 BEGIN
+              READ_LONG cb_field cb_off
+              PATCH_IF cb_off > cb_sale_off BEGIN
+                WRITE_LONG cb_field (cb_off - cb_delta)
+              END
+            END
+          END
+        END
+      END
+    END
+  BUT_ONLY
+
+  // 6B. Areas: BG1 1-charge WAND10/WAND04 trump finds, AR0902 -> CBRWNM4, clamp chest charges.
+  COPY_EXISTING_REGEXP GLOB ~^.+\.are$~ ~override~
+    PATCH_IF BUFFER_LENGTH >= 0x11c BEGIN
+      READ_ASCII 0 cb_sig (8)
+      PATCH_IF ~%cb_sig%~ STRING_EQUAL ~AREAV1.0~ BEGIN
+        READ_SHORT 0x76 cb_items_cnt
+        READ_LONG 0x78 cb_items_off
+        PATCH_IF cb_items_cnt > 0 AND cb_items_off >= 0x11c
+          AND cb_items_off + cb_items_cnt * 20 <= BUFFER_LENGTH BEGIN
+          SET cb_is_bg1_are = (~%SOURCE_RES%~ STRING_MATCHES_REGEXP ~^BG~ = 0)
+          FOR (cb_i = 0; cb_i < cb_items_cnt; ++cb_i) BEGIN
+            SET cb_entry = cb_items_off + cb_i * 20
+            READ_ASCII cb_entry cb_res (8) NULL
+            SPRINT cb_up ~%cb_res%~ TO_UPPER cb_up
+            PATCH_IF VARIABLE_IS_SET $cbwr_max_chg(~%cb_up%~) BEGIN
+              PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~AR0902~ AND ~%cb_up%~ STRING_EQUAL_CASE ~WAND10~ BEGIN
+                SPRINT cb_up ~CBRWNM4~
+                WRITE_ASCIIE cb_entry ~%cb_up%~ #8
+              END ELSE PATCH_IF cb_is_bg1_are AND ~%cb_up%~ STRING_EQUAL_CASE ~WAND04~ BEGIN
+                SPRINT cb_up ~CBRWN04L~
+                WRITE_ASCIIE cb_entry ~%cb_up%~ #8
+              END
+              SET cb_maxc = $cbwr_max_chg(~%cb_up%~)
+              SET cb_cap = (cb_is_bg1_are ? ((~%cb_up%~ STRING_EQUAL_CASE ~WAND10~ OR ~%cb_up%~ STRING_EQUAL_CASE ~CBRWN04L~) ? 1 : (cb_maxc < 2 ? cb_maxc : 2)) : cb_maxc)
+              READ_SHORT (cb_entry + 10) cb_c1
+              READ_SHORT (cb_entry + 12) cb_c2
+              SET cb_new_c1 = (cb_c1 > 0 AND cb_c1 < cb_cap ? cb_c1 : cb_cap)
+              WRITE_SHORT (cb_entry + 10) cb_new_c1
+              PATCH_IF ~%cb_up%~ STRING_EQUAL_CASE ~WAND05~ OR ~%cb_up%~ STRING_EQUAL_CASE ~WAND18~ BEGIN
+                WRITE_SHORT (cb_entry + 12) (cb_c2 > 0 AND cb_c2 < cb_cap ? cb_c2 : cb_cap)
+              END
+            END
+          END
+        END
+      END
+    END
+  BUT_ONLY
+
+  // 6C. Creatures: generic mooks non-droppable, bosses clamped to 1-2 charges, companions clamped cleanly.
+  COPY_EXISTING_REGEXP GLOB ~^.+\.cre$~ ~override~
+    PATCH_IF BUFFER_LENGTH >= 0x2d4 BEGIN
+      READ_ASCII 0 cb_sig (8)
+      PATCH_IF ~%cb_sig%~ STRING_EQUAL ~CRE V1.0~ BEGIN
+        READ_BYTE 0x270 cb_ea
+        READ_LONG 0x2bc cb_items_off
+        READ_LONG 0x2c0 cb_items_cnt
+        PATCH_IF cb_items_cnt > 0 AND cb_items_off >= 0x2d4
+          AND cb_items_off + cb_items_cnt * 20 <= BUFFER_LENGTH BEGIN
+          SET cb_is_mook = (cb_ea > 30 AND ~%SOURCE_RES%~ STRING_MATCHES_REGEXP ~^\(BDCRU\|BDDM\|BDFIST\|BDTEAM\|BDWAVE\|BDBFOR\|BDDSSEN\|BDCHAL\|AR18MAGE\)~ = 0)
+          FOR (cb_i = 0; cb_i < cb_items_cnt; ++cb_i) BEGIN
+            SET cb_entry = cb_items_off + cb_i * 20
+            READ_ASCII cb_entry cb_res (8) NULL
+            SPRINT cb_up ~%cb_res%~ TO_UPPER cb_up
+            PATCH_IF VARIABLE_IS_SET $cbwr_max_chg(~%cb_up%~) BEGIN
+              PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~YSSOLD14~ AND ~%cb_up%~ STRING_EQUAL_CASE ~WAND10~ BEGIN
+                SPRINT cb_up ~CBRWNM4~
+                WRITE_ASCIIE cb_entry ~%cb_up%~ #8
+              END ELSE PATCH_IF (~%SOURCE_RES%~ STRING_EQUAL_CASE ~EDWIN7_~ OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~BDAMMON~) AND ~%cb_up%~ STRING_EQUAL_CASE ~WAND10~ BEGIN
+                SPRINT cb_up ~CBRWNM2~
+                WRITE_ASCIIE cb_entry ~%cb_up%~ #8
+              END
+              SET cb_maxc = $cbwr_max_chg(~%cb_up%~)
+              SET cb_cap = (cb_ea <= 30 OR ~%SOURCE_RES%~ STRING_MATCHES_REGEXP ~^\(IMOEN\|EDWIN\|CSRIMO\|E3FADE\)~ = 0) ? (cb_maxc < 4 ? cb_maxc : 4) : (cb_maxc < 2 ? cb_maxc : 2)
+              READ_SHORT (cb_entry + 10) cb_c1 READ_SHORT (cb_entry + 12) cb_c2
+              WRITE_SHORT (cb_entry + 10) (cb_c1 > 0 AND cb_c1 < cb_cap ? cb_c1 : cb_cap)
+              PATCH_IF ~%cb_up%~ STRING_EQUAL_CASE ~WAND05~ OR ~%cb_up%~ STRING_EQUAL_CASE ~WAND18~ BEGIN
+                WRITE_SHORT (cb_entry + 12) (cb_c2 > 0 AND cb_c2 < cb_cap ? cb_c2 : cb_cap)
+              END
+              PATCH_IF cb_is_mook BEGIN
+                READ_LONG (cb_entry + 16) cb_flags
+                WRITE_LONG (cb_entry + 16) (cb_flags BOR 0x0a)
+              END
+            END
+          END
+        END
+      END
+    END
+  BUT_ONLY
+
+  // 6D. CIR randomized spawn scripts (fl*t*.bcs): clamp spawned wand charges cleanly.
+  COPY_EXISTING_REGEXP GLOB ~^fl[0-9]+t[0-9]+\.bcs$~ ~override~
+    PATCH_IF BUFFER_LENGTH > 0 BEGIN
+      DECOMPILE_AND_PATCH BEGIN
+        REPLACE_EVALUATE CASE_INSENSITIVE ~CreateItem("\(wand[0-9a-z_]+\|misc7n\|ttwand\)",\([ %TAB%]*[0-9]+[ %TAB%]*\),\([ %TAB%]*[0-9]+[ %TAB%]*\),\([ %TAB%]*[0-9]+[ %TAB%]*\))~ BEGIN
+          SPRINT cb_wres ~%MATCH1%~
+          TO_UPPER cb_wres
+          SET cb_want_c1 = 2
+          SET cb_want_c2 = ((~%cb_wres%~ STRING_EQUAL_CASE ~WAND05~ OR ~%cb_wres%~ STRING_EQUAL_CASE ~WAND18~) ? 2 : 0)
+          PATCH_IF ~%SOURCE_RES%~ STRING_MATCHES_REGEXP ~^fl28~ = 0
+            AND (~%cb_wres%~ STRING_EQUAL_CASE ~WAND10~ OR ~%cb_wres%~ STRING_EQUAL_CASE ~WAND04~) BEGIN
+            SET cb_want_c1 = 1
+          END
+        END ~CreateItem("%MATCH1%",%cb_want_c1%,%cb_want_c2%,0)~
+        REPLACE_EVALUATE CASE_INSENSITIVE ~GiveItemCreate("\(wand[0-9a-z_]+\|misc7n\|ttwand\)",\([^,]+\),\([ %TAB%]*[0-9]+[ %TAB%]*\),\([ %TAB%]*[0-9]+[ %TAB%]*\),\([ %TAB%]*[0-9]+[ %TAB%]*\))~ BEGIN
+          SPRINT cb_wres ~%MATCH1%~
+          TO_UPPER cb_wres
+          SET cb_want_c1 = 2
+          SET cb_want_c2 = ((~%cb_wres%~ STRING_EQUAL_CASE ~WAND05~ OR ~%cb_wres%~ STRING_EQUAL_CASE ~WAND18~) ? 2 : 0)
+        END ~GiveItemCreate("%MATCH1%",%MATCH2%,%cb_want_c1%,%cb_want_c2%,0)~
+      END
+    END
+  BUT_ONLY IF_EXISTS
+
+  // 7. Install EEex store anti-recharge guard when EEex is active.
+  ACTION_IF FILE_EXISTS_IN_GAME ~M___EEex.lua~ BEGIN
+    COPY ~chriz-bg-rebalance/lua/CBRWND.lua~   ~override/CBRWND.lua~
+         ~chriz-bg-rebalance/lua/M_CBRWND.lua~ ~override/M_CBRWND.lua~
+    PRINT @9226
+  END
+END

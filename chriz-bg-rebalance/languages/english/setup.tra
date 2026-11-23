@@ -364,7 +364,7 @@ Allies receive the tide as a bonus while enemies suffer an equal penalty for 5 r
 @221 = ~Improved Haste gaps closed: Wish options, Ring of Gaxx, and all Improved Haste items use non-doubling haste (+1 APR) without party AoE leaks~
 @9223 = ~This component supports BG2:EE or EET only.~
 
-@370 = ~Challenge Mode runtime rules: live-toggleable EEex Challenge Mode tab, wand/trap/Skull Trap/Wish/Time Stop/combat-reform enforcement, and run-purity tracking (EEex, BG:EE / SoD / BG2:EE / EET 2.7.3.0)~
+@370 = ~Challenge Mode runtime rules: live-toggleable EEex Challenge Mode tab, trap/Skull Trap/Wish/Time Stop/combat-reform/Balthazar persuasion enforcement, and run-purity tracking (EEex, BG:EE / SoD / BG2:EE / EET 2.7.3.0)~
 @9380 = ~Challenge Mode runtime supports BG:EE, Siege of Dragonspear, BG2:EE or EET.~
 @9381 = ~Challenge Mode runtime requires EEex. Install EEex before this component.~
 @9382 = ~Challenge Mode runtime installed. Toggle rules at any time in Options -> EEex Options -> Challenge Mode.~
@@ -372,3 +372,11 @@ Allies receive the tide as a bonus while enemies suffer an equal penalty for 5 r
 @371 = ~Challenge Mode arrow scarcity: remove Arrows of Detonation and restrict Arrows of Dispelling to 2 in BG1 and 10 in BG2/ToB~
 @9390 = ~Challenge Mode arrow scarcity supports BG:EE, Siege of Dragonspear, BG2:EE or EET.~
 @9391 = ~Challenge Mode arrow scarcity installed: Arrows of Detonation removed from shops/drops and replaced in chests; Arrows of Dispelling capped to curated chests.~
+
+@225 = ~Wand Rebalance: scroll-like casting times, tiered Summoning/Paralyzation wands, 5d6 Fireball without flat bonus, finite 1-5 charges, no recharging, and scarcity~
+@9225 = ~Wand Rebalance supports BG:EE, Siege of Dragonspear, BG2:EE or EET.~
+@9226 = ~Installed EEex store anti-recharge guard (CBRWND.lua).~
+
+@226 = ~Magic Protection scrolls & potions rebalance: Minor Globe POTN33, 50% MR floor POTN34, +5 saves POTN35, and Phase-1 SCRL07 removal~
+@9227 = ~Magic Protection scrolls & potions rebalance supports BG:EE, Siege of Dragonspear, BG2:EE or EET.~
+@9228 = ~Magic Protection scrolls & potions rebalance installed.~

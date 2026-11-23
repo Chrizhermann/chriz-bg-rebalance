@@ -1,6 +1,7 @@
 """Real WeiDU + lupa tests for Component 370 (Live Challenge Mode runtime)."""
 from __future__ import annotations
 
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -132,7 +133,21 @@ def _boot_runtime(*, init_ini=None):
     listeners = {"init": [], "destroy": [], "action": [], "tick": []}
     world = type("World", (), {"m_gameTime": 100})()
     obj_game = type("Game", (), {"m_worldTime": world, "m_nCombatCounter": 0, "m_nTimeStopCaster": 0})()
-    g["EngineGlobals"] = type("EG", (), {"g_pBaldurChitin": type("BC", (), {"m_pObjectGame": obj_game})()})()
+    g["_py_world"] = world
+    g["_py_game"] = obj_game
+    lua.execute("""
+    EngineGlobals = {
+        g_pBaldurChitin = {
+            m_pObjectGame = setmetatable({
+                m_worldTime = setmetatable({}, {
+                    __index = function(_, k) return _py_world[k] end
+                }),
+            }, {
+                __index = function(_, k) return _py_game[k] end
+            })
+        }
+    }
+    """)
 
     g["EEex_Active"] = True
     g["uiStrings"] = lua.table()
@@ -267,20 +282,25 @@ class ChallengeModeRuntimeTests(unittest.TestCase):
         cbrchm.OnTick()
         self.assertEqual(1, globals_store["CEBG_CHALLENGE_ACTIVE"])
         self.assertEqual(1, globals_store["CEBG_CHALLENGE_PURE"])
+        self.assertEqual(1, globals_store["CBR_CHM_NO_BALTH_ALLY"])
         self.assertEqual(0, globals_store.get("CEBG_CHALLENGE_TAINTED", 0))
         self.assertTrue(arena_state["calls"][-1])
 
-        # Optional 2e RAW toggle must NOT taint purity.
+        # Optional 2e RAW & BlockWands toggles must NOT taint purity.
+        self.assertEqual(0, cbrchm.GetOption("BlockWands"))
         cbrchm.SetOption("TimeStopNoHostile", 1)
         cbrchm.SetOption("TimeStopNoHostile", 0)
+        cbrchm.SetOption("BlockWands", 1)
+        cbrchm.SetOption("BlockWands", 0)
         self.assertEqual(1, globals_store["CEBG_CHALLENGE_PURE"])
         self.assertEqual(0, globals_store.get("CEBG_CHALLENGE_TAINTED", 0))
 
-        # Disabling Challenge Mode syncs BGSE off and permanently taints this save.
+        # Disabling Challenge Mode syncs BGSE & Balthazar off and permanently taints this save.
         cbrchm.SetOption("Enabled", 0)
         self.assertEqual(0, ini["Challenge Mode"]["Enabled"])
         self.assertFalse(arena_state["calls"][-1])
         self.assertEqual(0, globals_store["CEBG_CHALLENGE_ACTIVE"])
+        self.assertEqual(0, globals_store["CBR_CHM_NO_BALTH_ALLY"])
         self.assertEqual(0, globals_store["CEBG_CHALLENGE_PURE"])
         self.assertEqual(1, globals_store["CEBG_CHALLENGE_TAINTED"])
 
@@ -288,17 +308,26 @@ class ChallengeModeRuntimeTests(unittest.TestCase):
         cbrchm.SetOption("Enabled", 1)
         self.assertTrue(arena_state["calls"][-1])
         self.assertEqual(1, globals_store["CEBG_CHALLENGE_ACTIVE"])
+        self.assertEqual(1, globals_store["CBR_CHM_NO_BALTH_ALLY"])
         self.assertEqual(0, globals_store["CEBG_CHALLENGE_PURE"])
         self.assertEqual(1, globals_store["CEBG_CHALLENGE_TAINTED"])
 
     def test_wands_and_whitelist_and_enemy_exemption_and_live_disable(self):
-        lua, g, _, _, _, _, _, portraits, _, _, _, _, _ = _boot_runtime()
+        lua, g, _, globals_store, _, _, _, portraits, _, _, _, _, _ = _boot_runtime()
         cbrchm = g["CBRCHM"]
         p0 = _Sprite(10, "PC", ea=2, slot_map={1: "WAND02"})
         portraits[0] = p0
         enemy = _Sprite(99, "EnemyMage", ea=255)
 
-        # Blocked combat wands (name + slot)
+        # Default BlockWands=0 keeps wands usable with Rebalanced Wands & stays PURE.
+        self.assertEqual(0, cbrchm.GetOption("BlockWands"))
+        cbrchm.OnActionStarted(p0, _Action(34, "WAND05"))
+        self.assertEqual(0, p0.cleared)
+
+        # Enabling optional strict BlockWands blocks combat wands (name + slot) without tainting.
+        cbrchm.SetOption("BlockWands", 1)
+        cbrchm.OnTick()
+        self.assertEqual(1, globals_store["CEBG_CHALLENGE_PURE"])
         cbrchm.OnActionStarted(p0, _Action(34, "WAND05"))
         self.assertEqual(1, p0.cleared)
         cbrchm.OnActionStarted(p0, _Action(34, "", specific_id=1)) # slot 1 -> WAND02
@@ -319,7 +348,14 @@ class ChallengeModeRuntimeTests(unittest.TestCase):
         cbrchm.OnActionStarted(enemy, _Action(34, "WAND05"))
         self.assertEqual(0, enemy.cleared)
 
-        # Live toggle off immediately unlocks player wands
+        # Live toggle off immediately unlocks player wands and leaves purity intact
+        cbrchm.SetOption("BlockWands", 0)
+        cbrchm.OnActionStarted(p0, _Action(34, "WAND05"))
+        self.assertEqual(3, p0.cleared)
+        self.assertEqual(1, globals_store["CEBG_CHALLENGE_PURE"])
+
+        # Same for master Enabled=0 when BlockWands=1
+        cbrchm.SetOption("BlockWands", 1)
         cbrchm.SetOption("Enabled", 0)
         cbrchm.OnActionStarted(p0, _Action(34, "WAND05"))
         self.assertEqual(3, p0.cleared)
@@ -473,6 +509,121 @@ class ChallengeModeRuntimeTests(unittest.TestCase):
             fn()
         self.assertEqual(0, len(cbrchm._state.wishUsedInCombat))
         self.assertEqual(None, cbrchm._state.timeStopActiveUntil)
+
+    def test_balthazar_option1_runtime_and_dlg_patch(self):
+        # 1. Runtime toggle: BlockBalthazarBargain syncs CBR_CHM_NO_BALTH_ALLY and affects run purity.
+        lua, g, _, globals_store, _, _, _, portraits, _, _, _, _, _ = _boot_runtime()
+        portraits[0] = _Sprite(1, "PC", ea=2)
+        cbrchm = g["CBRCHM"]
+        cbrchm.OnTick()
+        self.assertEqual(1, globals_store["CBR_CHM_NO_BALTH_ALLY"])
+        self.assertEqual(1, globals_store["CEBG_CHALLENGE_PURE"])
+
+        cbrchm.SetOption("BlockBalthazarBargain", 0)
+        self.assertEqual(0, globals_store["CBR_CHM_NO_BALTH_ALLY"])
+        self.assertEqual(0, globals_store["CEBG_CHALLENGE_PURE"])
+        self.assertEqual(1, globals_store["CEBG_CHALLENGE_TAINTED"])
+
+        # 2. WeiDU BALTH.DLG patch (Ascension triggers, idempotence, vanilla no-op, uninstall)
+        def _build_dlg(trigs: list[str]) -> bytes:
+            n_st, n_tr = 2, len(trigs)
+            off_st = 0x34
+            off_tr = off_st + n_st * 16
+            off_strig = off_tr + n_tr * 32
+            off_ttrig = off_strig
+            off_act = off_ttrig + n_tr * 8
+            hdr = struct.pack(
+                "<8s11I", b"DLG V1.0", n_st, off_st, n_tr, off_tr,
+                off_strig, 0, off_ttrig, n_tr, off_act, 0, 0,
+            )
+            states = (
+                struct.pack("<4I", 1, 0, n_tr, 0xFFFFFFFF)
+                + struct.pack("<4I", 2, 0, 0, 0xFFFFFFFF)
+            )
+            trans = b"".join(
+                struct.pack("<5I8sI", 0x02, 0xFFFFFFFF, 0, i, 0, b"BALTH\0\0\0", 1)
+                for i in range(n_tr)
+            )
+            strings = bytearray()
+            ttrig_rows = bytearray()
+            for t in trigs:
+                tb = t.encode("ascii")
+                ttrig_rows.extend(struct.pack("<2I", off_act + len(strings), len(tb)))
+                strings.extend(tb)
+            return bytes(hdr + states + trans + ttrig_rows + strings)
+
+        def _read_ttrigs(dlg: bytes) -> list[str]:
+            off_ttrig, n_ttrig = struct.unpack_from("<II", dlg, 0x20)
+            out = []
+            for i in range(n_ttrig):
+                toff, tlen = struct.unpack_from("<II", dlg, off_ttrig + i * 8)
+                out.append(dlg[toff : toff + tlen].decode("ascii"))
+            return out
+
+        ids_base = {
+            "M___EEex.lua": b"-- EEex\n",
+            "TRIGGER.IDS": (
+                b"IDS V1.0\n"
+                b"0x4001 True()\n"
+                b"0x400F Global(S:Name*,S:Area*,I:Value*)\n"
+                b"0x4034 GlobalGT(S:Name*,S:Area*,I:Value*)\n"
+                b"0x4089 OR(I:OrCount*)\n"
+            ),
+            "ACTION.IDS": b"IDS V1.0\n0 NoAction()\n",
+            "OBJECT.IDS": b"IDS V1.0\n0 Nothing\n",
+        }
+        asc_trigs = [
+            'GlobalGT("ConvinceBalth","GLOBAL",3)',
+            '!GlobalGT("ConvinceBalth","GLOBAL",3)',
+            'GlobalGT("ConvinceBalth","GLOBAL",0)',
+            '!GlobalGT("ConvinceBalth","GLOBAL",0)',
+        ]
+        res_asc = dict(ids_base)
+        res_asc["BALTH.DLG"] = _build_dlg(asc_trigs)
+        tmp = tempfile.TemporaryDirectory(prefix="cbr-chm-balth-")
+        self.addCleanup(tmp.cleanup)
+        g_asc = Game(Path(tmp.name), res_asc, public=True)
+        (g_asc.root / "WeiDU.log").write_text("")
+        code, out = run_public(g_asc, 370)
+        self.assertEqual(0, code, out)
+        patched_dlg = g_asc.snapshot()["BALTH.DLG"]
+        parsed = _read_ttrigs(patched_dlg)
+        self.assertEqual(4, len(parsed))
+        self.assertIn('GlobalGT("ConvinceBalth","GLOBAL",3)', parsed[0])
+        self.assertIn('Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)', parsed[0])
+        self.assertIn("OR(2)", parsed[1])
+        self.assertIn('!GlobalGT("ConvinceBalth","GLOBAL",3)', parsed[1])
+        self.assertIn('!Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)', parsed[1])
+        self.assertIn('Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)', parsed[2])
+        self.assertIn("OR(2)", parsed[3])
+        self.assertIn('!GlobalGT("ConvinceBalth","GLOBAL",0)', parsed[3])
+
+        # Idempotent when applied again to an already-patched BALTH.DLG
+        res_re = dict(ids_base)
+        res_re["BALTH.DLG"] = patched_dlg
+        tmp2 = tempfile.TemporaryDirectory(prefix="cbr-chm-balth-re-")
+        self.addCleanup(tmp2.cleanup)
+        g_re = Game(Path(tmp2.name), res_re, public=True)
+        (g_re.root / "WeiDU.log").write_text("")
+        code2, out2 = run_public(g_re, 370)
+        self.assertEqual(0, code2, out2)
+        self.assertEqual(parsed, _read_ttrigs(g_re.snapshot()["BALTH.DLG"]))
+
+        # Uninstall restores original Ascension BALTH.DLG byte-for-byte
+        code_u, uout = run_public(g_asc, 370, uninstall=True)
+        self.assertEqual(0, code_u, uout)
+        self.assertEqual(g_asc.original["BALTH.DLG"], g_asc.snapshot()["BALTH.DLG"])
+
+        # Vanilla BALTH.DLG (no ConvinceBalth) stays byte-identical
+        res_van = dict(ids_base)
+        res_van["BALTH.DLG"] = _build_dlg(["True()"])
+        tmp3 = tempfile.TemporaryDirectory(prefix="cbr-chm-balth-van-")
+        self.addCleanup(tmp3.cleanup)
+        g_van = Game(Path(tmp3.name), res_van, public=True)
+        (g_van.root / "WeiDU.log").write_text("")
+        code_v, out_v = run_public(g_van, 370)
+        self.assertEqual(0, code_v, out_v)
+        self.assertEqual(g_van.original["BALTH.DLG"], g_van.snapshot()["BALTH.DLG"])
 
 
 if __name__ == "__main__":

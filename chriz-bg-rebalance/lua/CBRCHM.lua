@@ -13,23 +13,24 @@ CBRCHM.SKULL_TRAP_OOC_LIMIT = 1
 
 CBRCHM.OPTION_DEFAULTS = {
     Enabled = 1,
-    BlockWands = 1,
+    BlockWands = 0,        -- Optional strict mode; leave off with Rebalanced Wands (225)
     BlockTraps = 1,
     BlockWishMulti = 1,
     BlockTimeStopChain = 1,
     TimeStopNoHostile = 0, -- Optional 2e RAW hard rule; never taints purity
     LockReformInCombat = 1,
     SyncArenaLocks = 1,
+    BlockBalthazarBargain = 1,
 }
 
 CBRCHM.CORE_PURITY_KEYS = {
     "Enabled",
-    "BlockWands",
     "BlockTraps",
     "BlockWishMulti",
     "BlockTimeStopChain",
     "LockReformInCombat",
     "SyncArenaLocks",
+    "BlockBalthazarBargain",
 }
 
 -- Whitelisted category-35 (Wand/Rod) quest devices, bard flutes, rods, and HLAs.
@@ -204,6 +205,7 @@ function CBRCHM._syncSaveGlobals()
     if not CBRCHM._isSaveActive() then return end
     pcall(function()
         _G.EEex_GameState_SetGlobal("CEBG_CHALLENGE_ACTIVE", CBRCHM.IsActive() and 1 or 0)
+        _G.EEex_GameState_SetGlobal("CBR_CHM_NO_BALTH_ALLY", CBRCHM.IsRuleActive("BlockBalthazarBargain") and 1 or 0)
         local tainted = tonumber(_G.EEex_GameState_GetGlobal("CEBG_CHALLENGE_TAINTED")) or 0
         local pure = tonumber(_G.EEex_GameState_GetGlobal("CEBG_CHALLENGE_PURE")) or 0
         if CBRCHM.IsPurityEligible() then
@@ -821,8 +823,8 @@ local function _populateUiStrings()
         CBRCHM_Tab = "Challenge Mode",
         CBRCHM_Enabled = "Challenge Mode Active",
         CBRCHM_Enabled_Desc = "Master switch for Chriz Easy BG Challenge Mode. Disabling during an active run permanently clears CEBG_CHALLENGE_PURE and sets CEBG_CHALLENGE_TAINTED on the save.",
-        CBRCHM_BlockWands = "Block Combat Wands",
-        CBRCHM_BlockWands_Desc = "Prevent party members from activating combat wands (selling remains allowed; plot devices, rods, and bard flutes stay usable).",
+        CBRCHM_BlockWands = "Strict No-Wands Mode (Optional)",
+        CBRCHM_BlockWands_Desc = "Optional classic restriction: block activating combat wands completely (leave off when playing with Rebalanced Wands). Does not affect run purity.",
         CBRCHM_BlockTraps = "Block Traps & Limit Skull Trap",
         CBRCHM_BlockTraps_Desc = "Disable Thief snares and prevent out-of-combat Skull Trap stacking (max 2 active in combat; out-of-combat traps expire after 1 round).",
         CBRCHM_BlockWishMulti = "Limit Wish (1 Mem / 1 per Combat)",
@@ -835,6 +837,8 @@ local function _populateUiStrings()
         CBRCHM_LockReformInCombat_Desc = "Prevent removing or dismissing party members while in combat.",
         CBRCHM_SyncArenaLocks = "Sync Combat Area Locks (BGSE)",
         CBRCHM_SyncArenaLocks_Desc = "Forward Challenge Mode toggle to chriz-bg-script-engine encounter area locks when installed.",
+        CBRCHM_BlockBalthazarBargain = "Block Balthazar Persuasion (Force Boss Fight)",
+        CBRCHM_BlockBalthazarBargain_Desc = "Disable Ascension's peaceful persuasion and suicide exits in Amkethran so Balthazar must be fought.",
     }
     for k, v in pairs(strings) do
         if _G.uiStrings[k] == nil then _G.uiStrings[k] = v end
@@ -871,6 +875,7 @@ CBRCHM._OPTION_IDS = {
     "CBRCHM_TimeStopNoHostile",
     "CBRCHM_LockReformInCombat",
     "CBRCHM_SyncArenaLocks",
+    "CBRCHM_BlockBalthazarBargain",
 }
 
 function CBRCHM.SeedOptions()
@@ -898,13 +903,14 @@ function CBRCHM.RegisterOptions()
 
     local keys = {
         { id = "CBRCHM_Enabled",            key = "Enabled",            def = 1 },
-        { id = "CBRCHM_BlockWands",         key = "BlockWands",         def = 1 },
+        { id = "CBRCHM_BlockWands",         key = "BlockWands",         def = 0 },
         { id = "CBRCHM_BlockTraps",         key = "BlockTraps",         def = 1 },
         { id = "CBRCHM_BlockWishMulti",     key = "BlockWishMulti",     def = 1 },
         { id = "CBRCHM_BlockTimeStopChain", key = "BlockTimeStopChain", def = 1 },
-        { id = "CBRCHM_TimeStopNoHostile",  key = "TimeStopNoHostile",  def = 0 },
-        { id = "CBRCHM_LockReformInCombat", key = "LockReformInCombat", def = 1 },
-        { id = "CBRCHM_SyncArenaLocks",     key = "SyncArenaLocks",     def = 1 },
+        { id = "CBRCHM_TimeStopNoHostile",      key = "TimeStopNoHostile",      def = 0 },
+        { id = "CBRCHM_LockReformInCombat",     key = "LockReformInCombat",     def = 1 },
+        { id = "CBRCHM_SyncArenaLocks",         key = "SyncArenaLocks",         def = 1 },
+        { id = "CBRCHM_BlockBalthazarBargain",  key = "BlockBalthazarBargain",  def = 1 },
     }
     for _, item in ipairs(keys) do
         local Bridge = _makeBridgeStorage(item.key)
@@ -932,6 +938,7 @@ function CBRCHM.RegisterOptions()
                 _entry("CBRCHM_BlockWands"),
                 _entry("CBRCHM_BlockTraps"),
                 _entry("CBRCHM_LockReformInCombat"),
+                _entry("CBRCHM_BlockBalthazarBargain"),
             },
             {
                 _entry("CBRCHM_BlockWishMulti"),
