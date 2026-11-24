@@ -1566,6 +1566,18 @@ INCLUDE ~chriz-bg-rebalance/lib/magic_potions_and_scrolls.tpa~
 LAF cbr_install_magic_potions_and_scrolls END
 PRINT @9228
 
+BEGIN @227 DESIGNATED 227 GROUP @1200 LABEL ~cbr_protection_from_undead~
+REQUIRE_PREDICATE (GAME_IS ~bgee bg2ee eet~) @9229
+INCLUDE ~chriz-bg-rebalance/lib/protection_from_undead.tpa~
+LAF cbr_install_protection_from_undead END
+PRINT @9230
+
+BEGIN @228 DESIGNATED 228 GROUP @1200 LABEL ~cbr_slayer_ravager_rebalance~
+REQUIRE_PREDICATE (GAME_IS ~bg2ee eet~) @9231
+INCLUDE ~chriz-bg-rebalance/lib/slayer_ravager_rebalance.tpa~
+LAF cbr_install_slayer_ravager_rebalance END
+PRINT @9232
+
 BEGIN @320 DESIGNATED 320 GROUP @1300 LABEL ~cbr_damageable_combat_clouds~
 REQUIRE_PREDICATE (GAME_IS ~bg2ee eet~) @9320
 INCLUDE ~chriz-bg-rebalance/lib/cloud_forms.tpa~

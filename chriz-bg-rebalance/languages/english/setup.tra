@@ -380,3 +380,11 @@ Allies receive the tide as a bonus while enemies suffer an equal penalty for 5 r
 @226 = ~Magic Protection scrolls & potions rebalance: Minor Globe POTN33, 50% MR floor POTN34, +5 saves POTN35, and Phase-1 SCRL07 removal~
 @9227 = ~Magic Protection scrolls & potions rebalance supports BG:EE, Siege of Dragonspear, BG2:EE or EET.~
 @9228 = ~Magic Protection scrolls & potions rebalance installed.~
+
+@227 = ~Protection from Undead (SCRL09) 3-stage HD rebalance & scarcity (<=6 HD ignored, 7-10 HD weakened, 11+ HD minor ward; 1 BG1 / 3 BG2-ToB)~
+@9229 = ~Protection from Undead rebalance supports BG:EE, Siege of Dragonspear, BG2:EE or EET.~
+@9230 = ~Protection from Undead 3-stage HD rebalance & scarcity installed.~
+
+@228 = ~Slayer & Ascension Ravager rebalance: 60% MR (50% physical DR kept), lethal raw-HP burn curve, op321/FINB* bug fixes, and Essence Burnout~
+@9231 = ~Slayer & Ascension Ravager rebalance supports BG2:EE or EET.~
+@9232 = ~Slayer & Ascension Ravager rebalance installed.~

@@ -1,0 +1,427 @@
+// Component 227: Protection from Undead (SCRL09) 3-Stage HD Rebalance & Scarcity.
+// Tiers by undead Hit Dice:
+//   * <= 6 HD: completely ignored (native op100 on SPECIFIC + EEex CBRPU403 / ActionStarted)
+//   * 7-10 HD: actively fight warded target; +6 AC, +4 saves, 40% damage reduction, Level Drain immunity
+//   * 11+ HD:  +2 AC, +2 saves, 15% damage reduction, no concealment or Level Drain immunity
+// Scarcity (1 in BG1, 3 in BG2/ToB, self-contained even without SCS/Randomiser):
+//   * Keep: DRIENN.CRE (1), SHOP08.STO (stock=1, inf=0), OH4210.ARE (qty=1), OH7000.ARE (qty=1)
+//   * Delete from all other .STO; replace with POTN08 in BG0603.ARE, other .ARE, NAAMAN.CRE, fl26t*.bcs
+//   * Mark remaining CRE EA >= 31 inventory copies undroppable | unstealable (0x0a)
+
+INCLUDE ~chriz-bg-rebalance/lib/sr_bracers.tpa~
+
+<<<<<<<< .../cbpu-blank.spl
+>>>>>>>>
+
+<<<<<<<< .../cbpu-empty.ids
+IDS V1.0
+>>>>>>>>
+
+DEFINE_PATCH_FUNCTION cbrpu_append_fx
+  INT_VAR op = 0
+          tgt = 2
+          pw = 0
+          p1 = 0
+          p2 = 0
+          tim = 0
+          rd = 3
+          dur = 0
+          prob1 = 100
+          prob2 = 0
+          special = 0
+  STR_VAR buf = ~~
+          res = ~~
+  RET buf
+BEGIN
+  INNER_PATCH_SAVE buf ~%buf%~ BEGIN
+    SET at = BUFFER_LENGTH
+    INSERT_BYTES at 48
+    WRITE_SHORT at op
+    WRITE_BYTE (at + 2) tgt
+    WRITE_BYTE (at + 3) pw
+    WRITE_LONG (at + 4) p1
+    WRITE_LONG (at + 8) p2
+    WRITE_BYTE (at + 12) tim
+    WRITE_BYTE (at + 13) rd
+    WRITE_LONG (at + 14) dur
+    WRITE_BYTE (at + 18) prob1
+    WRITE_BYTE (at + 19) prob2
+    WRITE_ASCIIE (at + 20) ~%res%~ #8
+    WRITE_LONG (at + 44) special
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbrpu_allocate_ids
+  INT_VAR preferred = 244
+  STR_VAR ids_file = ~SPLSTATE.IDS~
+          symbol = ~~
+  RET slot
+BEGIN
+  OUTER_SET slot = 0 - 1
+  ACTION_IF NOT FILE_EXISTS_IN_GAME ~%ids_file%~ BEGIN
+    COPY ~.../cbpu-empty.ids~ ~override/%ids_file%~
+  END
+  COPY_EXISTING ~%ids_file%~ ~override/%ids_file%~
+    READ_ASCII 0 raw (BUFFER_LENGTH)
+    SPRINT nl ~%LNL%~
+    PATCH_IF (~%raw%~ STRING_CONTAINS_REGEXP ~%MNL%~) = 0 BEGIN
+      SPRINT nl ~%WNL%~
+    END
+    SET existing = 0 - 1
+    FOR (i = 0; i < 256; ++i) BEGIN
+      SET $used(~%i%~) = 0
+    END
+    INNER_PATCH ~%raw%~ BEGIN
+      REPLACE_EVALUATE ~^[ %TAB%]*\([^ %TAB%%WNL%%LNL%%MNL%]+\)[ %TAB%]+\([^ %TAB%%WNL%%LNL%%MNL%]+\)~ BEGIN
+        PATCH_IF IS_AN_INT ~%MATCH1%~ BEGIN
+          SET n = MATCH1
+          PATCH_IF n >= 0 AND n < 256 BEGIN
+            PATCH_IF ~%MATCH2%~ STRING_EQUAL_CASE ~%symbol%~ BEGIN
+              PATCH_IF existing < 0 BEGIN SET existing = n END
+            END ELSE BEGIN
+              SET $used(~%n%~) = 1
+            END
+          END
+        END
+      END ~%MATCH0%~
+    END
+    PATCH_IF existing >= 0 AND NOT $used(~%existing%~) BEGIN
+      SET slot = existing
+    END ELSE BEGIN
+      FOR (i = preferred; i >= 120 AND slot < 0; --i) BEGIN
+        PATCH_IF NOT $used(~%i%~) BEGIN SET slot = i END
+      END
+      FOR (i = 255; i > preferred AND slot < 0; --i) BEGIN
+        PATCH_IF NOT $used(~%i%~) BEGIN SET slot = i END
+      END
+      FOR (i = 119; i >= 1 AND slot < 0; --i) BEGIN
+        PATCH_IF NOT $used(~%i%~) BEGIN SET slot = i END
+      END
+    END
+    PATCH_IF slot >= 0 AND existing != slot BEGIN
+      REPLACE_TEXTUALLY ~[%WNL%%LNL%%MNL%]+$~ ~~
+      SET eof = BUFFER_LENGTH
+      SPRINT add ~%nl%%slot% %symbol%%nl%~
+      INSERT_BYTES eof (STRING_LENGTH ~%add%~)
+      WRITE_ASCIIE eof ~%add%~
+    END
+  BUT_ONLY
+END
+
+DEFINE_ACTION_FUNCTION cbrpu_lookup_ids
+  STR_VAR ids_file = ~SPLSTATE.IDS~
+          symbol = ~~
+  RET slot
+BEGIN
+  OUTER_SET slot = 0 - 1
+  ACTION_IF FILE_EXISTS_IN_GAME ~%ids_file%~ BEGIN
+    COPY_EXISTING - ~%ids_file%~ ~override~
+      READ_ASCII 0 raw (BUFFER_LENGTH)
+      INNER_PATCH ~%raw%~ BEGIN
+        REPLACE_EVALUATE ~^[ %TAB%]*\([^ %TAB%%WNL%%LNL%%MNL%]+\)[ %TAB%]+\([^ %TAB%%WNL%%LNL%%MNL%]+\)~ BEGIN
+          PATCH_IF IS_AN_INT ~%MATCH1%~ AND ~%MATCH2%~ STRING_EQUAL_CASE ~%symbol%~ AND slot < 0 BEGIN
+            SET slot = MATCH1
+          END
+        END ~%MATCH0%~
+      END
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbrpu_write_ward_spl
+  INT_VAR spec_low = 244
+          spec_mid = 243
+          prot_state = 244
+          scroll_state = (0 - 1)
+          sectype = 0
+  STR_VAR res = ~CBRPROUN~
+BEGIN
+  ACTION_TO_UPPER res
+  ACTION_IF FILE_EXISTS_IN_GAME ~%res%.SPL~ BEGIN
+    COPY_EXISTING ~%res%.SPL~ ~override/%res%.SPL~
+      DELETE_BYTES 0 BUFFER_LENGTH
+  END ELSE BEGIN
+    COPY ~.../cbpu-blank.spl~ ~override/%res%.SPL~
+  END
+  COPY_EXISTING ~%res%.SPL~ ~override/%res%.SPL~
+    INSERT_BYTES 0 0x72
+    WRITE_ASCII 0 ~SPL V1  ~ #8
+    WRITE_LONG 0x08 0 - 1
+    WRITE_LONG 0x0c 0 - 1
+    WRITE_LONG 0x50 0 - 1
+    WRITE_LONG 0x54 0 - 1
+    WRITE_SHORT 0x1c 4
+    WRITE_BYTE 0x25 1
+    WRITE_BYTE 0x27 sectype
+    WRITE_LONG 0x34 1
+    WRITE_LONG 0x64 0x72
+    WRITE_SHORT 0x68 0
+    WRITE_LONG 0x6a 0x72
+    SET cb_stride = 40 LPM cbrsb_read
+    LPM cbrsb_ensure_ability
+    SPRINT fx ~~
+    LPF cbrpu_append_fx INT_VAR op = 321 tgt = 2 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%fx%~ res = ~CBRPROUN~ RET fx = buf END
+  BUT_ONLY
+  // Build full effects inside the spell in a second deterministic pass so DW#PROUN check is plain ACTION_IF.
+  OUTER_SET has_dw_proun = FILE_EXISTS_IN_GAME ~DW#PROUN.SPL~
+  COPY_EXISTING ~%res%.SPL~ ~override/%res%.SPL~
+    SET cb_stride = 40 LPM cbrsb_read
+    SPRINT fx ~~
+    LPF cbrpu_append_fx INT_VAR op = 321 tgt = 2 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%fx%~ res = ~CBRPROUN~ RET fx = buf END
+    PATCH_IF has_dw_proun BEGIN
+      LPF cbrpu_append_fx INT_VAR op = 321 tgt = 2 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%fx%~ res = ~DW#PROUN~ RET fx = buf END
+    END
+    // Stage 1 (<= 6 HD): native op100 vs SPECIFIC = CBR_UNDEAD_LOW (p2=6 = SPECIFIC.IDS)
+    PATCH_IF spec_low >= 0 BEGIN
+      LPF cbrpu_append_fx INT_VAR op = 100 tgt = 2 p1 = spec_low p2 = 6 tim = 0 rd = 3 dur = 600 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    END
+    // Stage 2 & 3 base (+2 AC vs all Undead: p1=4 UNDEAD, p2=3 GENERAL.IDS)
+    LPF cbrpu_append_fx INT_VAR op = 219 tgt = 2 p1 = 4 p2 = 3 tim = 0 rd = 3 dur = 600 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    // Stage 2 extra (+4 AC vs 7-10 HD Undead -> +6 AC total on SPECIFIC = CBR_UNDEAD_MID)
+    PATCH_IF spec_mid >= 0 BEGIN
+      LPF cbrpu_append_fx INT_VAR op = 219 tgt = 2 p1 = spec_mid p2 = 6 tim = 0 rd = 3 dur = 600 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+      LPF cbrpu_append_fx INT_VAR op = 219 tgt = 2 p1 = spec_mid p2 = 6 tim = 0 rd = 3 dur = 600 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    END
+    // EEex runtime screen covering saves, damage reduction, op216 immunity, and SPEC != 0 undead
+    LPF cbrpu_append_fx INT_VAR op = 403 tgt = 2 p1 = 0 p2 = 0 tim = 0 rd = 3 dur = 600 STR_VAR buf = EVAL ~%fx%~ res = ~CBRPU403~ RET fx = buf END
+    // Spellstate markers & icon inside the ward spell so ProUndead sectype removal strips everything cleanly
+    PATCH_IF prot_state >= 0 AND prot_state <= 255 BEGIN
+      LPF cbrpu_append_fx INT_VAR op = 328 tgt = 2 p1 = 1 p2 = prot_state special = 1 tim = 0 rd = 3 dur = 600 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    END
+    PATCH_IF scroll_state >= 0 AND scroll_state <= 255 BEGIN
+      LPF cbrpu_append_fx INT_VAR op = 328 tgt = 2 p1 = 1 p2 = scroll_state special = 1 tim = 0 rd = 3 dur = 600 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    END
+    LPF cbrpu_append_fx INT_VAR op = 142 tgt = 2 p2 = 29 tim = 0 rd = 3 dur = 600 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    SPRINT $cb_effects(~0~) ~%fx%~
+    SPRINT raw_ab $cb_headers(~0~)
+    INNER_PATCH_SAVE $cb_headers(~0~) ~%raw_ab%~ BEGIN
+      WRITE_BYTE 0 1
+      WRITE_BYTE 2 2
+      WRITE_BYTE 12 1
+      WRITE_BYTE 13 1
+      WRITE_SHORT 14 40
+      WRITE_SHORT 16 1
+      WRITE_SHORT 18 1
+      WRITE_SHORT 38 1
+    END
+    SET cb_na = 1
+    LPM cbrsb_write
+  BUT_ONLY
+END
+
+DEFINE_ACTION_FUNCTION cbr_install_protection_from_undead
+BEGIN
+  LAF cbrpu_allocate_ids INT_VAR preferred = 244 STR_VAR ids_file = ~SPLSTATE.IDS~ symbol = ~CBR_PROT_UNDEAD~ RET cbrpu_state = slot END
+  LAF cbrpu_lookup_ids STR_VAR ids_file = ~SPLSTATE.IDS~ symbol = ~SCROLL_OF_PROTECTION_FROM_UNDEAD~ RET cbrpu_scroll_state = slot END
+  LAF cbrpu_allocate_ids INT_VAR preferred = 244 STR_VAR ids_file = ~SPECIFIC.IDS~ symbol = ~CBR_UNDEAD_LOW~ RET cbrpu_spec_low = slot END
+  LAF cbrpu_allocate_ids INT_VAR preferred = 243 STR_VAR ids_file = ~SPECIFIC.IDS~ symbol = ~CBR_UNDEAD_MID~ RET cbrpu_spec_mid = slot END
+  CLEAR_IDS_MAP
+
+  // 1. Resolve ProUndead secondary type if DW#PROUN.SPL already exists (SCS Lich removal compatibility).
+  OUTER_SET pu_sectype = 0
+  OUTER_SPRINT ward_spl ~CBRPROUN~
+  ACTION_IF FILE_EXISTS_IN_GAME ~DW#PROUN.SPL~ BEGIN
+    OUTER_SPRINT ward_spl ~DW#PROUN~
+    COPY_EXISTING - ~DW#PROUN.SPL~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        READ_BYTE 0x27 pu_sectype
+      END
+    LAF cbrpu_write_ward_spl
+      INT_VAR spec_low = cbrpu_spec_low spec_mid = cbrpu_spec_mid
+              prot_state = cbrpu_state scroll_state = cbrpu_scroll_state sectype = pu_sectype
+      STR_VAR res = ~DW#PROUN~
+    END
+  END
+  LAF cbrpu_write_ward_spl
+    INT_VAR spec_low = cbrpu_spec_low spec_mid = cbrpu_spec_mid
+            prot_state = cbrpu_state scroll_state = cbrpu_scroll_state sectype = pu_sectype
+    STR_VAR res = ~CBRPROUN~
+  END
+
+  // 2. Patch SCRL09.ITM to invoke the 3-stage ward spell and replace old description cleanly.
+  ACTION_IF FILE_EXISTS_IN_GAME ~SCRL09.ITM~ BEGIN
+    COPY_EXISTING ~SCRL09.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        SET cb_stride = 56 LPM cbrsb_read
+        PATCH_IF cb_readable BEGIN
+          LPM cbrsb_ensure_ability
+          SPRINT old_fx $cb_effects(~0~)
+          SPRINT vis_fx ~~
+          INNER_PATCH ~%old_fx%~ BEGIN
+            FOR (at = 0; at + 48 <= BUFFER_LENGTH; at += 48) BEGIN
+              READ_SHORT at op READ_ASCII at rec (48)
+              PATCH_IF op = 141 OR op = 61 OR op = 174 BEGIN
+                INNER_PATCH_SAVE vis_fx ~%vis_fx%~ BEGIN
+                  SET p = BUFFER_LENGTH INSERT_BYTES p 48 WRITE_ASCIIE p ~%rec%~ (48)
+                END
+              END
+            END
+          END
+          SPRINT new_fx ~~
+          LPF cbrpu_append_fx INT_VAR op = 321 tgt = 2 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%new_fx%~ res = ~SCRL09~ RET new_fx = buf END
+          LPF cbrpu_append_fx INT_VAR op = 146 tgt = 2 pw = 0 p1 = 15 p2 = 1 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%new_fx%~ res = EVAL ~%ward_spl%~ RET new_fx = buf END
+          SPRINT new_fx ~%new_fx%%vis_fx%~
+          SPRINT $cb_effects(~0~) ~%new_fx%~
+          SET cb_na = 1
+          LPM cbrsb_write
+        END
+        PATCH_IF ~%EE_LANGUAGE%~ STRING_EQUAL_CASE ~en_us~ BEGIN
+          SAY IDENTIFIED_DESC ~Protection from Undead
+
+This scroll weaves a sacred ward around the target creature that weakens and disrupts undead creatures according to their power:
+- 6 HD or fewer: Undead completely ignore the protected creature and cannot target or harm them.
+- 7-10 HD (Mummies, Fledgling Vampires, Skeletal Warriors): Grants +6 Armor Class, +4 to Saving Throws, 40% damage reduction, and immunity to Level Drain against these undead.
+- 11 HD or more (Greater Mummies, Liches, Ancient Vampires): Grants only +2 Armor Class, +2 to Saving Throws, and 15% damage reduction, with no concealment or Level Drain immunity.
+
+STATISTICS:
+
+Duration: 10 turns
+Area of Effect: 1 creature
+Weight: 1~
+        END
+      END
+    BUT_ONLY
+  END
+
+  // 3. Tag normal GENERAL=UNDEAD (SPEC=0) creatures by HD AND enforce CRE inventory scarcity.
+  COPY_EXISTING_REGEXP GLOB ~^.+\.cre$~ ~override~
+    PATCH_IF BUFFER_LENGTH >= 0x2d4 BEGIN
+      READ_ASCII 0 cb_sig (8)
+      PATCH_IF ~%cb_sig%~ STRING_EQUAL ~CRE V1.0~ BEGIN
+        READ_BYTE 0x270 cb_ea
+        READ_BYTE 0x271 cb_gen
+        READ_BYTE 0x274 cb_spec
+        PATCH_IF cb_gen = 4 AND cb_spec = 0 BEGIN
+          READ_BYTE 0x234 cb_l1 READ_BYTE 0x235 cb_l2 READ_BYTE 0x236 cb_l3
+          SET cb_hd = cb_l1
+          PATCH_IF cb_l2 > cb_hd BEGIN SET cb_hd = cb_l2 END
+          PATCH_IF cb_l3 > cb_hd BEGIN SET cb_hd = cb_l3 END
+          PATCH_IF cb_hd <= 6 AND cbrpu_spec_low >= 0 BEGIN
+            WRITE_BYTE 0x274 cbrpu_spec_low
+          END ELSE PATCH_IF cb_hd <= 10 AND cbrpu_spec_mid >= 0 BEGIN
+            WRITE_BYTE 0x274 cbrpu_spec_mid
+          END
+        END
+
+        // Inventory scarcity: keep DRIENN untouched; NAAMAN -> POTN08; EA >= 31 -> 0x0a.
+        SET cb_is_drienn = (~%SOURCE_RES%~ STRING_EQUAL_CASE ~DRIENN~)
+        SET cb_is_naaman = (~%SOURCE_RES%~ STRING_EQUAL_CASE ~NAAMAN~)
+        PATCH_IF NOT cb_is_drienn AND (cb_is_naaman OR cb_ea >= 31) BEGIN
+          READ_LONG 0x2bc cb_items_off READ_LONG 0x2c0 cb_items_cnt
+          PATCH_IF cb_items_cnt > 0 AND cb_items_off >= 0x2d4
+            AND cb_items_off + cb_items_cnt * 20 <= BUFFER_LENGTH BEGIN
+            FOR (cb_i = 0; cb_i < cb_items_cnt; ++cb_i) BEGIN
+              SET cb_entry = cb_items_off + cb_i * 20
+              READ_ASCII cb_entry cb_res (8) NULL
+              PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~SCRL09~ BEGIN
+                PATCH_IF cb_is_naaman BEGIN
+                  WRITE_ASCII cb_entry ~POTN08~ #8
+                END ELSE BEGIN
+                  READ_LONG (cb_entry + 16) cb_flags
+                  WRITE_LONG (cb_entry + 16) (cb_flags BOR 0x0a)
+                END
+              END
+            END
+          END
+        END
+      END
+    END
+  BUT_ONLY IF_EXISTS
+
+  // 4. Stores: keep 1 finite copy in SHOP08.STO; remove SCRL09 from all other stores.
+  COPY_EXISTING_REGEXP GLOB ~^.+\.sto$~ ~override~
+    PATCH_IF BUFFER_LENGTH >= 0x9c BEGIN
+      READ_ASCII 0 cb_sig (8)
+      PATCH_IF ~%cb_sig%~ STRING_EQUAL ~STORV1.0~ BEGIN
+        READ_LONG 0x34 cb_sale_off READ_LONG 0x38 cb_sale_cnt
+        PATCH_IF cb_sale_cnt > 0 AND cb_sale_off >= 0x9c
+          AND cb_sale_off + cb_sale_cnt * 28 <= BUFFER_LENGTH BEGIN
+          SET cb_is_shop08 = (~%SOURCE_RES%~ STRING_EQUAL_CASE ~SHOP08~)
+          SET cb_kept_one = 0
+          SET cb_removed = 0
+          PATCH_IF cb_is_shop08 BEGIN
+            // Normalize first SCRL09 to stock=1, inf=0; delete any duplicates backwards.
+            SET cb_keep_idx = 0 - 1
+            FOR (cb_i = 0; cb_i < cb_sale_cnt AND cb_keep_idx < 0; ++cb_i) BEGIN
+              SET cb_entry = cb_sale_off + cb_i * 28
+              READ_ASCII cb_entry cb_res (8) NULL
+              PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~SCRL09~ BEGIN
+                WRITE_LONG (cb_entry + 20) 1
+                WRITE_LONG (cb_entry + 24) 0
+                SET cb_keep_idx = cb_i
+              END
+            END
+            FOR (cb_i = cb_sale_cnt - 1; cb_i >= 0; --cb_i) BEGIN
+              PATCH_IF cb_i != cb_keep_idx BEGIN
+                SET cb_entry = cb_sale_off + cb_i * 28
+                READ_ASCII cb_entry cb_res (8) NULL
+                PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~SCRL09~ BEGIN
+                  DELETE_BYTES cb_entry 28
+                  SET cb_removed += 1
+                END
+              END
+            END
+          END ELSE BEGIN
+            FOR (cb_i = cb_sale_cnt - 1; cb_i >= 0; --cb_i) BEGIN
+              SET cb_entry = cb_sale_off + cb_i * 28
+              READ_ASCII cb_entry cb_res (8) NULL
+              PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~SCRL09~ BEGIN
+                DELETE_BYTES cb_entry 28
+                SET cb_removed += 1
+              END
+            END
+          END
+          PATCH_IF cb_removed > 0 BEGIN
+            SET cb_delta = cb_removed * 28
+            WRITE_LONG 0x38 (cb_sale_cnt - cb_removed)
+            PATCH_FOR_EACH cb_field IN 0x2c 0x4c 0x70 BEGIN
+              READ_LONG cb_field cb_off
+              PATCH_IF cb_off > cb_sale_off BEGIN
+                WRITE_LONG cb_field (cb_off - cb_delta)
+              END
+            END
+          END
+        END
+      END
+    END
+  BUT_ONLY IF_EXISTS
+
+  // 5. Areas: keep qty=1 in OH4210.ARE and OH7000.ARE; replace with POTN08 in BG0603.ARE & all other areas.
+  COPY_EXISTING_REGEXP GLOB ~^.+\.are$~ ~override~
+    PATCH_IF BUFFER_LENGTH >= 0x11c BEGIN
+      READ_ASCII 0 cb_sig (8)
+      PATCH_IF ~%cb_sig%~ STRING_EQUAL ~AREAV1.0~ BEGIN
+        READ_SHORT 0x76 cb_items_cnt READ_LONG 0x78 cb_items_off
+        PATCH_IF cb_items_cnt > 0 AND cb_items_off >= 0x11c
+          AND cb_items_off + cb_items_cnt * 20 <= BUFFER_LENGTH BEGIN
+          SET cb_keep_are = (~%SOURCE_RES%~ STRING_EQUAL_CASE ~OH4210~ OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~OH7000~)
+          SET cb_kept_one = 0
+          FOR (cb_i = 0; cb_i < cb_items_cnt; ++cb_i) BEGIN
+            SET cb_entry = cb_items_off + cb_i * 20
+            READ_ASCII cb_entry cb_res (8) NULL
+            PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~SCRL09~ BEGIN
+              PATCH_IF cb_keep_are AND NOT cb_kept_one BEGIN
+                WRITE_SHORT (cb_entry + 10) 1
+                SET cb_kept_one = 1
+              END ELSE BEGIN
+                WRITE_ASCII cb_entry ~POTN08~ #8
+              END
+            END
+          END
+        END
+      END
+    END
+  BUT_ONLY IF_EXISTS
+
+  // 6. CIR fl26t*.bcs: replace SCRL09 randomization pool entries with POTN08.
+  COPY_EXISTING_REGEXP GLOB ~^fl26t[0-9]+\.bcs$~ ~override~
+    PATCH_IF BUFFER_LENGTH > 0 BEGIN
+      DECOMPILE_AND_PATCH BEGIN
+        REPLACE_TEXTUALLY CASE_INSENSITIVE ~"SCRL09"~ ~"POTN08"~
+      END
+    END
+  BUT_ONLY IF_EXISTS
+
+  // 7. Install EEex Lua runtime & bootstrap.
+  COPY ~chriz-bg-rebalance/lua/CBRPU.lua~ ~override/CBRPU.lua~
+  COPY ~chriz-bg-rebalance/lua/M_CBRPU.lua~ ~override/M_CBRPU.lua~ EVALUATE_BUFFER
+END

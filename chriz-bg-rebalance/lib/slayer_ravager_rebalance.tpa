@@ -1,0 +1,283 @@
+// Component 228: Slayer & Ascension Ravager Rebalance (GAME_IS ~bg2ee eet~).
+// - FINSLAY4.ITM: keeps +250 Max HP, 5 HP/s regen, 50% Physical Damage Resistance; MR 75% -> 60%.
+// - Smooths FINSLAY3 (MR 50%, PR 30%) and FINSLAY2 (MR 40%, PR 15%).
+// - Replaces weak/fire-resistable burn on SPIN823 & SLAYER2/3/4 with unresistable raw HP burn
+//   (op12 p2=0x10000000 sv=0x03000000) tuned so burst fights work early and outlasting kills.
+// - Fixes Ascension copy-paste bugs: 4x op321 (SPIN823/SLAYER2/3/4) on transforms + SPINHUMR/718/667,
+//   and FINB* Berserk checks retargeted target=1 -> 2.
+// - Applies 30s Essence Burnout (CBRSLYBO.SPL) on SPIN718 & SPIN667 ONLY (never SPINHUMR).
+
+INCLUDE ~chriz-bg-rebalance/lib/sr_bracers.tpa~
+
+<<<<<<<< .../cbsl-blank.spl
+>>>>>>>>
+
+DEFINE_PATCH_FUNCTION cbrsl_append_fx
+  INT_VAR op = 0
+          tgt = 2
+          pw = 0
+          p1 = 0
+          p2 = 0
+          tim = 0
+          rd = 0
+          dur = 0
+          prob1 = 100
+          prob2 = 0
+          sv = 0
+          special = 0
+  STR_VAR buf = ~~
+          res = ~~
+  RET buf
+BEGIN
+  INNER_PATCH_SAVE buf ~%buf%~ BEGIN
+    SET at = BUFFER_LENGTH
+    INSERT_BYTES at 48
+    WRITE_SHORT at op
+    WRITE_BYTE (at + 2) tgt
+    WRITE_BYTE (at + 3) pw
+    WRITE_LONG (at + 4) p1
+    WRITE_LONG (at + 8) p2
+    WRITE_BYTE (at + 12) tim
+    WRITE_BYTE (at + 13) rd
+    WRITE_LONG (at + 14) dur
+    WRITE_BYTE (at + 18) prob1
+    WRITE_BYTE (at + 19) prob2
+    WRITE_ASCIIE (at + 20) ~%res%~ #8
+    WRITE_LONG (at + 36) sv
+    WRITE_LONG (at + 44) special
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbrsl_build_burnout_spl
+BEGIN
+  ACTION_IF FILE_EXISTS_IN_GAME ~CBRSLYBO.SPL~ BEGIN
+    COPY_EXISTING ~CBRSLYBO.SPL~ ~override/CBRSLYBO.SPL~
+      DELETE_BYTES 0 BUFFER_LENGTH
+  END ELSE BEGIN
+    COPY ~.../cbsl-blank.spl~ ~override/CBRSLYBO.SPL~
+  END
+  COPY_EXISTING ~CBRSLYBO.SPL~ ~override/CBRSLYBO.SPL~
+    INSERT_BYTES 0 0x72
+    WRITE_ASCII 0 ~SPL V1  ~ #8
+    WRITE_LONG 0x08 0 - 1
+    WRITE_LONG 0x0c 0 - 1
+    WRITE_LONG 0x50 0 - 1
+    WRITE_LONG 0x54 0 - 1
+    WRITE_SHORT 0x1c 4
+    WRITE_LONG 0x34 1
+    WRITE_LONG 0x64 0x72
+    WRITE_SHORT 0x68 0
+    WRITE_LONG 0x6a 0x72
+    SET cb_stride = 40 LPM cbrsb_read
+    LPM cbrsb_ensure_ability
+    SPRINT fx ~~
+    LPF cbrsl_append_fx INT_VAR op = 321 tgt = 2 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%fx%~ res = ~CBRSLYBO~ RET fx = buf END
+    LPF cbrsl_append_fx INT_VAR op = 0 tgt = 2 p1 = (0 - 3) p2 = 0 tim = 0 rd = 0 dur = 30 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    LPF cbrsl_append_fx INT_VAR op = 54 tgt = 2 p1 = (0 - 3) p2 = 0 tim = 0 rd = 0 dur = 30 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    FOR (sv_op = 33; sv_op <= 37; ++sv_op) BEGIN
+      LPF cbrsl_append_fx INT_VAR op = sv_op tgt = 2 p1 = (0 - 3) p2 = 0 tim = 0 rd = 0 dur = 30 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    END
+    LPF cbrsl_append_fx INT_VAR op = 93 tgt = 2 p1 = 6 p2 = 0 tim = 0 rd = 0 dur = 30 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    LPF cbrsl_append_fx INT_VAR op = 145 tgt = 2 p1 = 0 p2 = 0 tim = 0 rd = 0 dur = 12 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    LPF cbrsl_append_fx INT_VAR op = 145 tgt = 2 p1 = 0 p2 = 1 tim = 0 rd = 0 dur = 12 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    LPF cbrsl_append_fx INT_VAR op = 206 tgt = 2 p1 = 0 p2 = 0 tim = 0 rd = 0 dur = 30 STR_VAR buf = EVAL ~%fx%~ res = ~SPIN822~ RET fx = buf END
+    LPF cbrsl_append_fx INT_VAR op = 206 tgt = 2 p1 = 0 p2 = 0 tim = 0 rd = 0 dur = 30 STR_VAR buf = EVAL ~%fx%~ res = ~FINSLS2~ RET fx = buf END
+    LPF cbrsl_append_fx INT_VAR op = 206 tgt = 2 p1 = 0 p2 = 0 tim = 0 rd = 0 dur = 30 STR_VAR buf = EVAL ~%fx%~ res = ~FINSLS3~ RET fx = buf END
+    LPF cbrsl_append_fx INT_VAR op = 206 tgt = 2 p1 = 0 p2 = 0 tim = 0 rd = 0 dur = 30 STR_VAR buf = EVAL ~%fx%~ res = ~FINSLS4~ RET fx = buf END
+    LPF cbrsl_append_fx INT_VAR op = 142 tgt = 2 p2 = 9 tim = 0 rd = 0 dur = 30 STR_VAR buf = EVAL ~%fx%~ RET fx = buf END
+    SPRINT $cb_effects(~0~) ~%fx%~
+    SPRINT raw_ab $cb_headers(~0~)
+    INNER_PATCH_SAVE $cb_headers(~0~) ~%raw_ab%~ BEGIN
+      WRITE_BYTE 0 1
+      WRITE_BYTE 2 2
+      WRITE_BYTE 12 1
+      WRITE_BYTE 13 1
+      WRITE_SHORT 14 40
+      WRITE_SHORT 16 1
+      WRITE_SHORT 18 1
+      WRITE_SHORT 38 1
+    END
+    SET cb_na = 1
+    LPM cbrsb_write
+    PATCH_IF ~%EE_LANGUAGE%~ STRING_EQUAL_CASE ~en_us~ BEGIN
+      SAY NAME1 ~Essence Burnout~
+    END
+  BUT_ONLY
+END
+
+DEFINE_ACTION_FUNCTION cbrsl_patch_finslay_itm
+  INT_VAR mr_pct = 60
+          pr_pct = 50
+  STR_VAR itm_res = ~FINSLAY4~
+BEGIN
+  ACTION_IF FILE_EXISTS_IN_GAME ~%itm_res%.ITM~ BEGIN
+    COPY_EXISTING ~%itm_res%.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        SET cb_stride = 56 LPM cbrsb_read
+        PATCH_IF cb_readable BEGIN
+          INNER_PATCH_SAVE cb_cast ~%cb_cast%~ BEGIN
+            FOR (at = 0; at + 48 <= BUFFER_LENGTH; at += 48) BEGIN
+              READ_SHORT at op
+              PATCH_IF op = 166 BEGIN
+                WRITE_LONG (at + 4) mr_pct
+              END ELSE PATCH_IF op >= 86 AND op <= 89 BEGIN
+                WRITE_LONG (at + 4) pr_pct
+              END
+            END
+          END
+          LPM cbrsb_write
+        END
+      END
+    BUT_ONLY
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbrsl_patch_transform_spl
+  INT_VAR tier = 0
+  STR_VAR spl_res = ~SPIN823~
+BEGIN
+  ACTION_IF FILE_EXISTS_IN_GAME ~%spl_res%.SPL~ BEGIN
+    COPY_EXISTING ~%spl_res%.SPL~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        SET cb_stride = 40 LPM cbrsb_read
+        PATCH_IF cb_readable AND cb_na > 0 BEGIN
+          FOR (h = 0; h < cb_na; ++h) BEGIN
+            SPRINT old_fx $cb_effects(~%h%~)
+            SPRINT pre_fx ~~
+            LPF cbrsl_append_fx INT_VAR op = 321 tgt = 2 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%pre_fx%~ res = ~SPIN823~ RET pre_fx = buf END
+            LPF cbrsl_append_fx INT_VAR op = 321 tgt = 2 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%pre_fx%~ res = ~SLAYER2~ RET pre_fx = buf END
+            LPF cbrsl_append_fx INT_VAR op = 321 tgt = 2 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%pre_fx%~ res = ~SLAYER3~ RET pre_fx = buf END
+            LPF cbrsl_append_fx INT_VAR op = 321 tgt = 2 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%pre_fx%~ res = ~SLAYER4~ RET pre_fx = buf END
+            SPRINT kept_fx ~~
+            INNER_PATCH ~%old_fx%~ BEGIN
+              FOR (at = 0; at + 48 <= BUFFER_LENGTH; at += 48) BEGIN
+                READ_SHORT at op
+                READ_ASCII (at + 20) rref (8) NULL
+                PATCH_IF op = 321 OR op = 12 BEGIN
+                  // Replace stale single-resref op321 and weak old op12 damage curves cleanly.
+                END ELSE BEGIN
+                  READ_ASCII at rec (48)
+                  PATCH_IF op = 146 AND (~%rref%~ STRING_MATCHES_REGEXP ~^[Ff][Ii][Nn][Bb][0-9]+$~ = 0) BEGIN
+                    INNER_PATCH_SAVE rec ~%rec%~ BEGIN
+                      WRITE_BYTE 2 2
+                    END
+                  END
+                  SPRINT kept_fx ~%kept_fx%%rec%~
+                END
+              END
+            END
+            SPRINT burn_fx ~~
+            PATCH_IF tier = 4 BEGIN
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 15   p2 = 0x10000000 tim = 4 rd = 0 dur = 18 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 30   p2 = 0x10000000 tim = 4 rd = 0 dur = 24 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 50   p2 = 0x10000000 tim = 4 rd = 0 dur = 30 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 75   p2 = 0x10000000 tim = 4 rd = 0 dur = 36 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 105  p2 = 0x10000000 tim = 4 rd = 0 dur = 42 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 145  p2 = 0x10000000 tim = 4 rd = 0 dur = 48 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 200  p2 = 0x10000000 tim = 4 rd = 0 dur = 54 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 320  p2 = 0x10000000 tim = 4 rd = 0 dur = 60 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 500  p2 = 0x10000000 tim = 4 rd = 0 dur = 66 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 900  p2 = 0x10000000 tim = 4 rd = 0 dur = 72 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 1500 p2 = 0x10000000 tim = 4 rd = 0 dur = 78 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 3000 p2 = 0x10000000 tim = 4 rd = 0 dur = 84 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 6000 p2 = 0x10000000 tim = 4 rd = 0 dur = 90 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+            END ELSE PATCH_IF tier = 2 OR tier = 3 BEGIN
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 10   p2 = 0x10000000 tim = 4 rd = 0 dur = 18 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 20   p2 = 0x10000000 tim = 4 rd = 0 dur = 24 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 35   p2 = 0x10000000 tim = 4 rd = 0 dur = 30 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 55   p2 = 0x10000000 tim = 4 rd = 0 dur = 36 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 85   p2 = 0x10000000 tim = 4 rd = 0 dur = 42 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 130  p2 = 0x10000000 tim = 4 rd = 0 dur = 48 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 200  p2 = 0x10000000 tim = 4 rd = 0 dur = 54 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 350  p2 = 0x10000000 tim = 4 rd = 0 dur = 60 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 700  p2 = 0x10000000 tim = 4 rd = 0 dur = 66 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 1500 p2 = 0x10000000 tim = 4 rd = 0 dur = 72 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 3000 p2 = 0x10000000 tim = 4 rd = 0 dur = 78 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+            END ELSE BEGIN
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 8    p2 = 0x10000000 tim = 4 rd = 0 dur = 12 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 16   p2 = 0x10000000 tim = 4 rd = 0 dur = 18 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 30   p2 = 0x10000000 tim = 4 rd = 0 dur = 24 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 50   p2 = 0x10000000 tim = 4 rd = 0 dur = 30 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 80   p2 = 0x10000000 tim = 4 rd = 0 dur = 36 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 130  p2 = 0x10000000 tim = 4 rd = 0 dur = 42 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 220  p2 = 0x10000000 tim = 4 rd = 0 dur = 48 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 400  p2 = 0x10000000 tim = 4 rd = 0 dur = 54 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 800  p2 = 0x10000000 tim = 4 rd = 0 dur = 60 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+              LPF cbrsl_append_fx INT_VAR op = 12 tgt = 2 p1 = 2000 p2 = 0x10000000 tim = 4 rd = 0 dur = 66 sv = 0x03000000 STR_VAR buf = EVAL ~%burn_fx%~ RET burn_fx = buf END
+            END
+            SPRINT $cb_effects(~%h%~) ~%pre_fx%%kept_fx%%burn_fx%~
+          END
+          LPM cbrsb_write
+        END
+      END
+    BUT_ONLY
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbrsl_patch_end_spl
+  INT_VAR apply_burnout = 1
+  STR_VAR spl_res = ~SPIN718~
+BEGIN
+  ACTION_IF FILE_EXISTS_IN_GAME ~%spl_res%.SPL~ BEGIN
+    COPY_EXISTING ~%spl_res%.SPL~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        SET cb_stride = 40 LPM cbrsb_read
+        PATCH_IF cb_readable AND cb_na > 0 BEGIN
+          FOR (h = 0; h < cb_na; ++h) BEGIN
+            SPRINT old_fx $cb_effects(~%h%~)
+            SPRINT pre_fx ~~
+            LPF cbrsl_append_fx INT_VAR op = 321 tgt = 2 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%pre_fx%~ res = ~SPIN823~ RET pre_fx = buf END
+            LPF cbrsl_append_fx INT_VAR op = 321 tgt = 2 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%pre_fx%~ res = ~SLAYER2~ RET pre_fx = buf END
+            LPF cbrsl_append_fx INT_VAR op = 321 tgt = 2 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%pre_fx%~ res = ~SLAYER3~ RET pre_fx = buf END
+            LPF cbrsl_append_fx INT_VAR op = 321 tgt = 2 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%pre_fx%~ res = ~SLAYER4~ RET pre_fx = buf END
+            SPRINT kept_fx ~~
+            INNER_PATCH ~%old_fx%~ BEGIN
+              FOR (at = 0; at + 48 <= BUFFER_LENGTH; at += 48) BEGIN
+                READ_SHORT at op
+                READ_ASCII (at + 20) rref (8) NULL
+                PATCH_IF op = 321 AND (~%rref%~ STRING_EQUAL_CASE ~SPIN823~
+                  OR ~%rref%~ STRING_EQUAL_CASE ~SLAYER2~
+                  OR ~%rref%~ STRING_EQUAL_CASE ~SLAYER3~
+                  OR ~%rref%~ STRING_EQUAL_CASE ~SLAYER4~) BEGIN
+                  // Consolidated cleanly in pre_fx above.
+                END ELSE PATCH_IF op = 146 AND ~%rref%~ STRING_EQUAL_CASE ~CBRSLYBO~ BEGIN
+                  // Re-appended idempotently below when apply_burnout != 0.
+                END ELSE BEGIN
+                  READ_ASCII at rec (48)
+                  SPRINT kept_fx ~%kept_fx%%rec%~
+                END
+              END
+            END
+            SPRINT tail_fx ~~
+            PATCH_IF apply_burnout BEGIN
+              LPF cbrsl_append_fx INT_VAR op = 146 tgt = 1 pw = 0 p1 = 1 p2 = 1 tim = 1 rd = 0 dur = 0 STR_VAR buf = EVAL ~%tail_fx%~ res = ~CBRSLYBO~ RET tail_fx = buf END
+            END
+            SPRINT $cb_effects(~%h%~) ~%pre_fx%%kept_fx%%tail_fx%~
+          END
+          LPM cbrsb_write
+        END
+      END
+    BUT_ONLY
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbr_install_slayer_ravager_rebalance
+BEGIN
+  LAF cbrsl_build_burnout_spl END
+
+  // 1. FINSLAY4 keeps 50% physical DR & regen/HP, smooths MR 75% -> 60%; smooths FINSLAY2/3.
+  LAF cbrsl_patch_finslay_itm INT_VAR mr_pct = 60 pr_pct = 50 STR_VAR itm_res = ~FINSLAY4~ END
+  LAF cbrsl_patch_finslay_itm INT_VAR mr_pct = 50 pr_pct = 30 STR_VAR itm_res = ~FINSLAY3~ END
+  LAF cbrsl_patch_finslay_itm INT_VAR mr_pct = 40 pr_pct = 15 STR_VAR itm_res = ~FINSLAY2~ END
+
+  // 2. Patch SPIN823 & SLAYER2/3/4 with 4x op321, fixed FINB* target=2, and unresistable burn curve.
+  LAF cbrsl_patch_transform_spl INT_VAR tier = 0 STR_VAR spl_res = ~SPIN823~ END
+  LAF cbrsl_patch_transform_spl INT_VAR tier = 2 STR_VAR spl_res = ~SLAYER2~ END
+  LAF cbrsl_patch_transform_spl INT_VAR tier = 3 STR_VAR spl_res = ~SLAYER3~ END
+  LAF cbrsl_patch_transform_spl INT_VAR tier = 4 STR_VAR spl_res = ~SLAYER4~ END
+
+  // 3. Voluntary/forced ends: SPINHUMR gets 4x op321 WITHOUT Burnout; SPIN718 & SPIN667 get Burnout too.
+  LAF cbrsl_patch_end_spl INT_VAR apply_burnout = 0 STR_VAR spl_res = ~SPINHUMR~ END
+  LAF cbrsl_patch_end_spl INT_VAR apply_burnout = 1 STR_VAR spl_res = ~SPIN718~ END
+  LAF cbrsl_patch_end_spl INT_VAR apply_burnout = 1 STR_VAR spl_res = ~SPIN667~ END
+END
