@@ -287,14 +287,22 @@ Weight: 1~
     PATCH_IF BUFFER_LENGTH >= 0x2d4 BEGIN
       READ_ASCII 0 cb_sig (8)
       PATCH_IF ~%cb_sig%~ STRING_EQUAL ~CRE V1.0~ BEGIN
+        READ_LONG 0x10 cb_flags
         READ_BYTE 0x270 cb_ea
         READ_BYTE 0x271 cb_gen
+        READ_BYTE 0x273 cb_cls
         READ_BYTE 0x274 cb_spec
         PATCH_IF cb_gen = 4 AND cb_spec = 0 BEGIN
           READ_BYTE 0x234 cb_l1 READ_BYTE 0x235 cb_l2 READ_BYTE 0x236 cb_l3
-          SET cb_hd = cb_l1
-          PATCH_IF cb_l2 > cb_hd BEGIN SET cb_hd = cb_l2 END
-          PATCH_IF cb_l3 > cb_hd BEGIN SET cb_hd = cb_l3 END
+          // Single-class/monster CREs in vanilla BG2:EE/EET often carry level2=30, level3=1 editor garbage.
+          // Only read level2 for multiclass/dual-class CREs and level3 for triple-class CREs (FMT=10, FMC=17).
+          SET cb_hd = (cb_l1 > 0) ? cb_l1 : 1
+          SET cb_has_l2 = ((cb_flags BAND 0x01f8) != 0)
+            OR cb_cls = 7 OR cb_cls = 8 OR cb_cls = 9 OR cb_cls = 10
+            OR (cb_cls >= 13 AND cb_cls <= 18)
+          SET cb_has_l3 = (cb_cls = 10 OR cb_cls = 17)
+          PATCH_IF cb_has_l2 AND cb_l2 > cb_hd BEGIN SET cb_hd = cb_l2 END
+          PATCH_IF cb_has_l3 AND cb_l3 > cb_hd BEGIN SET cb_hd = cb_l3 END
           PATCH_IF cb_hd <= 6 AND cbrpu_spec_low >= 0 BEGIN
             WRITE_BYTE 0x274 cbrpu_spec_low
           END ELSE PATCH_IF cb_hd <= 10 AND cbrpu_spec_mid >= 0 BEGIN

@@ -54,25 +54,29 @@ function CBRWND._getStoreKey()
 end
 
 function CBRWND._globalKey(storeKey, res)
-    return "CBW_" .. _hashStoreKey(storeKey) .. "_" .. _norm(res)
+    return "CBW_" .. _hashStoreKey(_norm(storeKey)) .. "_" .. _norm(res)
 end
 
 function CBRWND.MarkSold(storeKey, res)
+    storeKey = _norm(storeKey)
     res = _norm(res)
-    if not storeKey or storeKey == "" or not CBRWND.IsCombatWand(res) then return end
+    if storeKey == "" or not CBRWND.IsCombatWand(res) then return end
     CBRWND._sold[storeKey] = CBRWND._sold[storeKey] or {}
     CBRWND._sold[storeKey][res] = true
-    if type(_G.EEex_GameState_SetGlobal) == "function" then
-        pcall(_G.EEex_GameState_SetGlobal, CBRWND._globalKey(storeKey, res), 1)
+    local setFn = _G.EEex_GameState_SetGlobalInt or _G.EEex_GameState_SetGlobal
+    if type(setFn) == "function" then
+        pcall(setFn, CBRWND._globalKey(storeKey, res), 1)
     end
 end
 
 function CBRWND.WasSold(storeKey, res)
+    storeKey = _norm(storeKey)
     res = _norm(res)
-    if not storeKey or storeKey == "" or not CBRWND.IsCombatWand(res) then return false end
+    if storeKey == "" or not CBRWND.IsCombatWand(res) then return false end
     if CBRWND._sold[storeKey] and CBRWND._sold[storeKey][res] then return true end
-    if type(_G.EEex_GameState_GetGlobal) == "function" then
-        local ok, v = pcall(_G.EEex_GameState_GetGlobal, CBRWND._globalKey(storeKey, res))
+    local getFn = _G.EEex_GameState_GetGlobalInt or _G.EEex_GameState_GetGlobal
+    if type(getFn) == "function" then
+        local ok, v = pcall(getFn, CBRWND._globalKey(storeKey, res))
         if ok and tonumber(v) == 1 then
             CBRWND._sold[storeKey] = CBRWND._sold[storeKey] or {}
             CBRWND._sold[storeKey][res] = true

@@ -22,10 +22,14 @@ IDS_SPLSTATE = "IDS V1.0\n101 SCROLL_OF_PROTECTION_FROM_UNDEAD\n"
 IDS_SPECIFIC = "IDS V1.0\n0 NORMAL\n70 SKELETAL_WARRIOR\n"
 
 
-def _undead_cre(hd: int, *, spec: int = 0, gen: int = 4, ea: int = 255, items=()):
+def _undead_cre(hd: int, *, spec: int = 0, gen: int = 4, ea: int = 255, cls: int = 255, l2: int = 0, l3: int = 0, flags: int = 0, items=()):
     raw = bytearray(_cre(list(items), ea=ea))
+    struct.pack_into("<I", raw, 0x10, flags)
     raw[0x234] = hd
+    raw[0x235] = l2
+    raw[0x236] = l3
     raw[0x271] = gen
+    raw[0x273] = cls
     raw[0x274] = spec
     return bytes(raw)
 
@@ -84,8 +88,10 @@ class ProtectionFromUndeadTests(unittest.TestCase):
                 header_raw=(lambda b: (b.__setitem__(0x27, 31), bytes(b))[1])(bytearray(b"SPL V1  " + b"\0" * 0x6a)),
             ).to_bytes(),
             "SCRL09.ITM": _scroll_scrl09(),
-            # Undead creatures across HD bands & SPECIFIC values
-            "ZOMBIE01.CRE": _undead_cre(3, spec=0),
+            # Undead creatures across HD bands, SPECIFIC values & BioWare level2=30 garbage
+            "ZOMBIE01.CRE": _undead_cre(2, l2=30, l3=1, cls=255, spec=0),
+            "SKELWA02.CRE": _undead_cre(9, l2=30, l3=1, cls=135, spec=0),
+            "BDLITLA.CRE": _undead_cre(9, l2=11, l3=0, cls=13, flags=0x2, spec=0),
             "DW#MULSK.CRE": _undead_cre(5, spec=70),
             "MUMMY01.CRE": _undead_cre(7, spec=0),
             "DW#DIASK.CRE": _undead_cre(9, spec=70),
@@ -132,8 +138,10 @@ class ProtectionFromUndeadTests(unittest.TestCase):
         mid_id = specifics["CBR_UNDEAD_MID"]
         prot_state = splstates["CBR_PROT_UNDEAD"]
 
-        # Undead tagging preserves non-zero SPECIFIC while tagging SPEC=0 <=6 and 7-10 HD
+        # Undead tagging preserves non-zero SPECIFIC while ignoring single-class level2=30 garbage
         self.assertEqual(low_id, snap["ZOMBIE01.CRE"][0x274])
+        self.assertEqual(mid_id, snap["SKELWA02.CRE"][0x274])
+        self.assertEqual(0, snap["BDLITLA.CRE"][0x274])  # real multiclass 9/11 -> 11 HD Stage 3
         self.assertEqual(70, snap["DW#MULSK.CRE"][0x274])
         self.assertEqual(mid_id, snap["MUMMY01.CRE"][0x274])
         self.assertEqual(70, snap["DW#DIASK.CRE"][0x274])
@@ -209,19 +217,25 @@ class ProtectionFromUndeadTests(unittest.TestCase):
         cleared = []
 
         class _Sprite:
-            def __init__(self, sid, gen, hd, warded=False):
+            def __init__(self, sid, gen, hd, warded=False, cls=255, l2=0, l3=0, flags=0):
                 self.m_id = sid
                 class _AI:
-                    def __init__(self, g): self.m_General = g
+                    def __init__(self, g, c):
+                        self.m_General = g
+                        self.m_Class = c
+                class _Base:
+                    def __init__(self, f):
+                        self.m_flags = f
                 class _Stats:
-                    def __init__(self, lvl, w):
+                    def __init__(self, lvl, lv2, lv3, w):
                         self.m_nLevel1 = lvl
-                        self.m_nLevel2 = 0
-                        self.m_nLevel3 = 0
+                        self.m_nLevel2 = lv2
+                        self.m_nLevel3 = lv3
                         word = 244 // 32
                         self.m_spellStates = _IdsMap({word: (1 << (244 % 32)) if w else 0})
-                self.m_typeAI = _AI(gen)
-                self.m_derivedStats = _Stats(hd, warded)
+                self.m_typeAI = _AI(gen, cls)
+                self.m_baseStats = _Base(flags)
+                self.m_derivedStats = _Stats(hd, l2, l3, warded)
 
         class _Effect:
             def __init__(self, op, src_id, amt=0, dice=0, sides=0, save=0, smod=0, flags=0):
@@ -283,6 +297,13 @@ class ProtectionFromUndeadTests(unittest.TestCase):
         self.assertFalse(cbrpu403(None, dmg_human, warded))
         self.assertEqual(20, dmg_human.m_effectAmount)
         self.assertEqual(0, dmg_human.m_saveMod)
+
+        # Single-class BioWare level2=30 garbage must NOT inflate HD, whereas genuine multiclass/dual-class does
+        get_hd = lua.globals().CBRPU.GetHitDice
+        self.assertEqual(2, get_hd(_Sprite(6, 4, 2, cls=255, l2=30, l3=1)))
+        self.assertEqual(9, get_hd(_Sprite(7, 4, 9, cls=135, l2=30, l3=1)))
+        self.assertEqual(11, get_hd(_Sprite(8, 4, 9, cls=13, l2=11, l3=0)))
+        self.assertEqual(11, get_hd(_Sprite(9, 4, 5, cls=2, l2=11, l3=0, flags=0x8)))
 
 
 if __name__ == "__main__":

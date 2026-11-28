@@ -262,8 +262,8 @@ class WandRebalanceTests(unittest.TestCase):
         g["_py_onSell"] = lambda: sells.append("sold")
         lua.execute("""
         function Infinity_DoFile(n) return _py_doFile(n) end
-        function EEex_GameState_GetGlobal(k) return _py_getGlobal(k) end
-        function EEex_GameState_SetGlobal(k, v) return _py_setGlobal(k, v) end
+        function EEex_GameState_GetGlobalInt(k) return _py_getGlobal(k) end
+        function EEex_GameState_SetGlobalInt(k, v) return _py_setGlobal(k, v) end
         function Infinity_DisplayString(s) return _py_display(s) end
         function Infinity_FetchString(n) return _py_fetchStr(n) end
         function EEex_GameState_AddInitializedListener(f) return _py_addInit(f) end
@@ -310,6 +310,12 @@ class WandRebalanceTests(unittest.TestCase):
         g["store"]["storeItems"][1]["item"]["res"] = "WAND05"
         g["isContainer"] = True
         self.assertTrue(ss.IsBuyItemButtonClickable(ss))
+
+        # Persistent EEex_GameState_GetGlobalInt lookup across session wipe + case-insensitive storeKey
+        g["CBRWND"].MarkSold("Ribald Barterman", "WAND05")
+        g["CBRWND"]["_sold"] = lua.table()
+        self.assertTrue(g["CBRWND"].WasSold("RIBALD BARTERMAN", "wand05"))
+        self.assertEqual(1, globals_store[g["CBRWND"]._globalKey("RIBALD BARTERMAN", "WAND05")])
 
 
 if __name__ == "__main__":

@@ -191,9 +191,23 @@ function CBRCHM._syncArena()
     end
 end
 
+local function _getGlobalInt(name)
+    local fn = _G.EEex_GameState_GetGlobalInt or _G.EEex_GameState_GetGlobal
+    if type(fn) ~= "function" then return nil end
+    local ok, v = pcall(fn, name)
+    if ok then return tonumber(v) end
+    return nil
+end
+
+local function _setGlobalInt(name, val)
+    local fn = _G.EEex_GameState_SetGlobalInt or _G.EEex_GameState_SetGlobal
+    if type(fn) ~= "function" then return false end
+    return pcall(fn, name, val) == true
+end
+
 function CBRCHM._isSaveActive()
-    if type(_G.EEex_GameState_GetGlobal) ~= "function"
-        or type(_G.EEex_GameState_SetGlobal) ~= "function"
+    if not (_G.EEex_GameState_GetGlobalInt or _G.EEex_GameState_GetGlobal)
+        or not (_G.EEex_GameState_SetGlobalInt or _G.EEex_GameState_SetGlobal)
         or type(_G.EEex_Sprite_GetInPortrait) ~= "function" then
         return false
     end
@@ -204,19 +218,19 @@ end
 function CBRCHM._syncSaveGlobals()
     if not CBRCHM._isSaveActive() then return end
     pcall(function()
-        _G.EEex_GameState_SetGlobal("CEBG_CHALLENGE_ACTIVE", CBRCHM.IsActive() and 1 or 0)
-        _G.EEex_GameState_SetGlobal("CBR_CHM_NO_BALTH_ALLY", CBRCHM.IsRuleActive("BlockBalthazarBargain") and 1 or 0)
-        local tainted = tonumber(_G.EEex_GameState_GetGlobal("CEBG_CHALLENGE_TAINTED")) or 0
-        local pure = tonumber(_G.EEex_GameState_GetGlobal("CEBG_CHALLENGE_PURE")) or 0
+        _setGlobalInt("CEBG_CHALLENGE_ACTIVE", CBRCHM.IsActive() and 1 or 0)
+        _setGlobalInt("CBR_CHM_NO_BALTH_ALLY", CBRCHM.IsRuleActive("BlockBalthazarBargain") and 1 or 0)
+        local tainted = _getGlobalInt("CEBG_CHALLENGE_TAINTED") or 0
+        local pure = _getGlobalInt("CEBG_CHALLENGE_PURE") or 0
         if CBRCHM.IsPurityEligible() then
             if tainted ~= 0 then
-                if pure ~= 0 then _G.EEex_GameState_SetGlobal("CEBG_CHALLENGE_PURE", 0) end
+                if pure ~= 0 then _setGlobalInt("CEBG_CHALLENGE_PURE", 0) end
             elseif pure == 0 then
-                _G.EEex_GameState_SetGlobal("CEBG_CHALLENGE_PURE", 1)
+                _setGlobalInt("CEBG_CHALLENGE_PURE", 1)
             end
         else
-            if pure ~= 0 then _G.EEex_GameState_SetGlobal("CEBG_CHALLENGE_PURE", 0) end
-            if tainted == 0 then _G.EEex_GameState_SetGlobal("CEBG_CHALLENGE_TAINTED", 1) end
+            if pure ~= 0 then _setGlobalInt("CEBG_CHALLENGE_PURE", 0) end
+            if tainted == 0 then _setGlobalInt("CEBG_CHALLENGE_TAINTED", 1) end
         end
     end)
 end
@@ -406,7 +420,10 @@ function CBRCHM._isBlockedWandRes(res)
     elseif type(_G.EEex_Resource_Demand) == "function" then
         local ok, hdr = pcall(_G.EEex_Resource_Demand, res, "ITM")
         if ok and hdr then
-            local okT, itemType = pcall(function() return hdr.m_itemType end)
+            local okT, itemType = pcall(function() return hdr.itemType end)
+            if not okT or itemType == nil then
+                okT, itemType = pcall(function() return hdr.m_itemType end)
+            end
             if okT and itemType == 35 then isWand = true end
         end
     end

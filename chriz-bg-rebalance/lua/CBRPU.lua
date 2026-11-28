@@ -105,6 +105,12 @@ function CBRPU.IsUndead(sprite)
     return ok and tonumber(gen) == CBRPU.GENERAL_UNDEAD
 end
 
+local MULTI_2_CLASSES = {
+    [7] = true, [8] = true, [9] = true, [10] = true,
+    [13] = true, [14] = true, [15] = true, [16] = true, [17] = true, [18] = true,
+}
+local MULTI_3_CLASSES = { [10] = true, [17] = true }
+
 function CBRPU.GetHitDice(sprite)
     if not sprite then return 0 end
     local l1, l2, l3 = 0, 0, 0
@@ -114,15 +120,33 @@ function CBRPU.GetHitDice(sprite)
         l2 = tonumber(ds.m_nLevel2) or 0
         l3 = tonumber(ds.m_nLevel3) or 0
     end
-    if l1 == 0 and l2 == 0 and l3 == 0 then
-        local okB, bs = pcall(function() return sprite.m_baseStats end)
-        if okB and bs then
-            l1 = tonumber(bs.m_level1) or 0
-            l2 = tonumber(bs.m_level2) or 0
-            l3 = tonumber(bs.m_level3) or 0
-        end
+    local okB, bs = pcall(function() return sprite.m_baseStats end)
+    if l1 == 0 and l2 == 0 and l3 == 0 and okB and bs then
+        l1 = tonumber(bs.m_level1) or 0
+        l2 = tonumber(bs.m_level2) or 0
+        l3 = tonumber(bs.m_level3) or 0
     end
-    return math.max(l1, l2, l3, 0)
+    local okC, rawCls = pcall(function() return sprite.m_typeAI and sprite.m_typeAI.m_Class end)
+    local cls = okC and tonumber(rawCls) or nil
+    if cls == nil then
+        return math.max(l1, l2, l3, 0)
+    end
+    local baseFlags = 0
+    if okB and bs then
+        local okF, rawFlags = pcall(function() return bs.m_flags end)
+        baseFlags = (okF and tonumber(rawFlags)) or 0
+    end
+    local isDual = _isCallable(_G.EEex_BAnd)
+        and (_G.EEex_BAnd(baseFlags, 0x01F8) ~= 0)
+        or (math.floor(baseFlags / 8) % 64 ~= 0)
+    local hd = (l1 > 0) and l1 or ((l2 > 0 or l3 > 0) and 1 or 0)
+    if MULTI_2_CLASSES[cls] or isDual then
+        hd = math.max(hd, l2)
+    end
+    if MULTI_3_CLASSES[cls] then
+        hd = math.max(hd, l3)
+    end
+    return hd
 end
 
 function CBRPU.ClassifyUndead(sprite)

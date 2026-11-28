@@ -180,8 +180,8 @@ def _boot_runtime(*, init_ini=None):
     function Infinity_DisplayString(s) return _py_display(s) end
     function Infinity_GetInCutsceneMode() return _py_inCutscene() end
     function EEex_BAnd(a, b) return _py_band(a, b) end
-    function EEex_GameState_GetGlobal(k) return _py_getGlobal(k) end
-    function EEex_GameState_SetGlobal(k, v) return _py_setGlobal(k, v) end
+    function EEex_GameState_GetGlobalInt(k) return _py_getGlobal(k) end
+    function EEex_GameState_SetGlobalInt(k, v) return _py_setGlobal(k, v) end
     function EEex_Sprite_GetInPortrait(i) return _py_getPortrait(i) end
     function EEex_Sprite_GetEA(s) return _py_getEA(s) end
     function EEex_UDToPtr(o) return _py_udToPtr(o) end
@@ -333,16 +333,21 @@ class ChallengeModeRuntimeTests(unittest.TestCase):
         cbrchm.OnActionStarted(p0, _Action(34, "", specific_id=1)) # slot 1 -> WAND02
         self.assertEqual(2, p0.cleared)
 
-        # Mod wand resolved dynamically via EEex_Resource_Demand (type 35)
-        g["_py_resDemand"] = lambda res, ext: type("H", (), {"m_itemType": 35})() if res == "MODZAP1" else None
+        # Mod wand resolved dynamically via EEex_Resource_Demand (real Item_Header_st.itemType = 35 and legacy m_itemType fallback)
+        g["_py_resDemand"] = lambda res, ext: (
+            type("H", (), {"itemType": 35})() if res == "MODZAP1"
+            else (type("H", (), {"m_itemType": 35})() if res == "MODZAP2" else None)
+        )
         lua.execute("function EEex_Resource_Demand(r, e) return _py_resDemand(r, e) end")
         cbrchm.OnActionStarted(p0, _Action(34, "MODZAP1"))
         self.assertEqual(3, p0.cleared)
+        cbrchm.OnActionStarted(p0, _Action(34, "MODZAP2"))
+        self.assertEqual(4, p0.cleared)
 
         # Whitelisted devices / rods / flutes stay allowed
         for allowed in ("MISC5C", "BRDFLUTE", "RODS03", "BDMISC07", "OHBREW03", "X3WART"):
             cbrchm.OnActionStarted(p0, _Action(34, allowed))
-        self.assertEqual(3, p0.cleared)
+        self.assertEqual(4, p0.cleared)
 
         # Enemies can always use wands
         cbrchm.OnActionStarted(enemy, _Action(34, "WAND05"))
@@ -351,14 +356,14 @@ class ChallengeModeRuntimeTests(unittest.TestCase):
         # Live toggle off immediately unlocks player wands and leaves purity intact
         cbrchm.SetOption("BlockWands", 0)
         cbrchm.OnActionStarted(p0, _Action(34, "WAND05"))
-        self.assertEqual(3, p0.cleared)
+        self.assertEqual(4, p0.cleared)
         self.assertEqual(1, globals_store["CEBG_CHALLENGE_PURE"])
 
         # Same for master Enabled=0 when BlockWands=1
         cbrchm.SetOption("BlockWands", 1)
         cbrchm.SetOption("Enabled", 0)
         cbrchm.OnActionStarted(p0, _Action(34, "WAND05"))
-        self.assertEqual(3, p0.cleared)
+        self.assertEqual(4, p0.cleared)
 
     def test_traps_and_skull_trap_limits_and_expiry(self):
         lua, g, _, _, _, _, _, portraits, _, obj_game, world, _, _ = _boot_runtime()
