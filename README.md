@@ -1,7 +1,7 @@
 # BG Rebalance (`chriz-bg-rebalance`)
 
 Gameplay balance adjustments, spell and item fixes, True Time Stop, Round Clock, and
-class/kit revisions for **BG2:EE**, **EET**, **BG:EE/SoD**, and **IWD:EE** (**v0.8.12**).
+class/kit revisions for **BG2:EE**, **EET**, **BG:EE/SoD**, and **IWD:EE** (**v0.8.13**).
 Part of **[Chriz Easy BG](https://bg.chrizfader.org/collection)**.
 
 **[Rules & Balance](https://bg.chrizfader.org/rules)** · **[Chriz Easy BG](https://bg.chrizfader.org/collection)** · **[Latest Release](https://github.com/Chrizhermann/chriz-bg-rebalance/releases/latest)**
@@ -44,8 +44,10 @@ Part of **[Chriz Easy BG](https://bg.chrizfader.org/collection)**.
     on bracers; BG2-strength elemental arrows in EET.
 - **SCS refinements & Apex Dragons (`100`–`121`):**
   Fixes Telekinetic Storm's missing save-for-half (`100`), restores five Adventurer's Mart
-  Freedom scrolls (`101`), repairs false SR Improved Mantle script markers (`120`), adds
-  honest EEex ambient caster readiness (`121`), and offers optional **Apex Dragons**
+  Freedom scrolls (`101`), fixes Ducal Palace Coronation Belt/Liia Confusion immunity and
+  friendly-fire betrayal triggers (`102`, also standalone as `CBR_DUCAL_PALACE-v<version>-windows.zip`),
+  repairs false SR Improved Mantle script markers (`120`), adds honest EEex ambient caster
+  readiness (`121`), and offers optional **Apex Dragons**
   with lethal claws/bites (`110`, chunking risk) and an 18s wing-buffet cooldown (`111`).
 - **Class & kit revisions (`400`–`421`):**
   Druids gain axes & short bows (fighter/druids also long bows, `410`); Yeslick's Alaghor
@@ -89,6 +91,7 @@ Install either standalone package *or* the matching component in the full instal
 |---|---|---|
 | 100 | SCS adjustments | Telekinetic Storm: restore save vs. spell for half damage (+ bypass Mirror Image) |
 | 101 | SCS adjustments | Restore five Freedom scrolls to the Adventurer's Mart (`ribald.sto`) |
+| 102 | SCS adjustments | Ducal Palace Coronation: fix Belt & Liia Confusion immunity and ally/confused friendly-fire hostility |
 | 110 | SCS adjustments | EEex Apex Dragons: lethal claws and bites (can cause permanent death) |
 | 111 | SCS adjustments | Five dragon encounters: 18-second wing-buffet cooldown |
 | 120 | SCS adjustments | Repair false SCS / SR Improved Mantle weapon-protection semantics |
@@ -113,8 +116,9 @@ Install either standalone package *or* the matching component in the full instal
 | 411 | Class & kit | Alaghor of Clangeddin (Yeslick): cleric weapons + axes (Artisan's Kitpack + EEex) |
 | 420 / 421 | Class & kit | EEex kit spell-progression provider (`420`) & Bard IWD7 / Blade & Skald vanilla6 (`421`) |
 
-> Tail patches for existing stacks also live under `live-patch/` (`CBR_SR_HARDINESS`,
-> `CBR_SR_ANTIMAGIC` incl. texts-only `212`/`213`, `CBR_TRUE_TIMESTOP`, `CBR_ROUND_CLOCK`).
+> Tail patches for existing stacks also live under `live-patch/` (`CBR_DUCAL_PALACE`,
+> `CBR_SR_HARDINESS`, `CBR_SR_ANTIMAGIC` incl. texts-only `212`/`213`, `CBR_TRUE_TIMESTOP`,
+> `CBR_ROUND_CLOCK`).
 
 ### Load Order, Uninstall & We Overwrite Policy
 

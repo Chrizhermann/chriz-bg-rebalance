@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.8.13 — 2026-11-29
+
+- Ducal Palace Coronation (102, `cbr_ducal_palace_hostility_fix`, also available standalone as
+  `CBR_DUCAL_PALACE`) fixes Belt and Liia Jannath's SCS `148` immunity typo and prevents
+  instant ally-on-ally or confused friendly-fire Game Over triggers during the Coronation in
+  `AR0108` / `BG0108`.
+- Grants Belt and Liia real permanent immunity (`op101`, `op169`, and detectable spell states when
+  present) against Confusion (`128`), Fear (`24`), and Charm (`5` / `241`) while keeping all
+  other effects intact.
+- Replaces `AttackedBy([GOODCUTOFF],DEFAULT)` betrayal triggers on Belt, Liia, and Sarevok
+  with `[PC]` + `!StateCheck(LastAttackerOf(Myself),STATE_CONFUSED)` + a 6-second single-hit
+  grace window (`CBR_DucalFF`) for one stray accidental AoE hit; a second non-confused hit
+  after the grace window still triggers betrayal normally.
+
 ## v0.8.12 — 2026-11-18
 
 - Round Clock (361, `cbr_time_jump_round_cooldowns`) counts elapsed world time during travel,
