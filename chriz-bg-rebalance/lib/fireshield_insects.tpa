@@ -1,0 +1,664 @@
+<<<<<<<< cbr_fs_empty
+>>>>>>>>
+
+// Component 303: Fire Shield, Salamander & Elemental Transformation immunity to insect swarms
+// Cross-game WeiDU transformer for BG:EE, SoD, BG2:EE, EET, and IWD:EE (with or without SR/SCS).
+
+DEFINE_PATCH_FUNCTION cbr_fs_spl_valid
+  STR_VAR resource_name = ~unknown SPL~
+  RET readable
+BEGIN
+  SET readable = 0
+  PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+    READ_ASCII 0 sig (8)
+    READ_LONG 0x64 ab_off
+    READ_SHORT 0x68 ab_cnt
+    READ_LONG 0x6a fx_off
+    READ_SHORT 0x6e cf_idx
+    READ_SHORT 0x70 cf_cnt
+    PATCH_IF (~%sig%~ STRING_EQUAL ~SPL V1  ~)
+         AND (ab_off >= 0x72) AND (fx_off >= 0x72)
+         AND (ab_off + ab_cnt * 0x28 <= BUFFER_LENGTH)
+         AND (fx_off + (cf_idx + cf_cnt) * 0x30 <= BUFFER_LENGTH) BEGIN
+      SET readable = 1
+      FOR (a = 0; a < ab_cnt; ++a) BEGIN
+        READ_SHORT (ab_off + a * 0x28 + 0x1e) n
+        READ_SHORT (ab_off + a * 0x28 + 0x20) first
+        PATCH_IF (fx_off + (first + n) * 0x30 > BUFFER_LENGTH) BEGIN
+          SET readable = 0
+        END
+        PATCH_IF (ab_cnt > 0) AND (fx_off < ab_off) AND (n > 0) AND (fx_off + (first + n) * 0x30 > ab_off) BEGIN
+          SET readable = 0
+        END
+      END
+    END
+  END
+  PATCH_IF NOT readable BEGIN
+    PATCH_PRINT ~CBR Fireshield/Insects: unreadable SPL layout in %resource_name%; skipping.~
+  END
+END
+
+DEFINE_PATCH_FUNCTION cbr_fs_itm_valid
+  STR_VAR resource_name = ~unknown ITM~
+  RET readable
+BEGIN
+  SET readable = 0
+  PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+    READ_ASCII 0 sig (8)
+    READ_LONG 0x64 ab_off
+    READ_SHORT 0x68 ab_cnt
+    READ_LONG 0x6a fx_off
+    READ_SHORT 0x6e eq_first
+    READ_SHORT 0x70 eq_cnt
+    PATCH_IF (~%sig%~ STRING_EQUAL ~ITM V1  ~)
+         AND (ab_off >= 0x72) AND (fx_off >= 0x72)
+         AND (ab_off + ab_cnt * 0x38 <= BUFFER_LENGTH)
+         AND (fx_off + (eq_first + eq_cnt) * 0x30 <= BUFFER_LENGTH) BEGIN
+      SET readable = 1
+      FOR (a = 0; a < ab_cnt; ++a) BEGIN
+        READ_SHORT (ab_off + a * 0x38 + 0x1e) n
+        READ_SHORT (ab_off + a * 0x38 + 0x20) first
+        PATCH_IF (fx_off + (first + n) * 0x30 > BUFFER_LENGTH)
+             OR ((eq_cnt > 0) AND (n > 0) AND (first < eq_first + eq_cnt) AND (eq_first < first + n)) BEGIN
+          SET readable = 0
+        END
+        PATCH_IF (ab_cnt > 0) AND (fx_off < ab_off) AND (n > 0) AND (fx_off + (first + n) * 0x30 > ab_off) BEGIN
+          SET readable = 0
+        END
+      END
+    END
+  END
+  PATCH_IF NOT readable BEGIN
+    PATCH_PRINT ~CBR Fireshield/Insects: unreadable ITM layout in %resource_name%; skipping.~
+  END
+END
+
+DEFINE_PATCH_FUNCTION cbr_fs_spl_insert_effect
+  INT_VAR ability = 0 position = 0 opcode = 0 target = 1 power = 0
+          parameter1 = 0 parameter2 = 0 timing = 0 resist_dispel = 0
+          duration = 0 probability1 = 100 probability2 = 0 special = 0
+  STR_VAR resource = ~~
+BEGIN
+  READ_LONG 0x64 ab_off
+  READ_SHORT 0x68 ab_cnt
+  READ_LONG 0x6a fx_off
+  READ_SHORT 0x6e cf_idx
+  READ_SHORT 0x70 cf_cnt
+  READ_SHORT (ab_off + ability * 0x28 + 0x1e) n
+  READ_SHORT (ab_off + ability * 0x28 + 0x20) first
+  SET pos = position
+  PATCH_IF (pos < 0) BEGIN SET pos = 0 END
+  PATCH_IF (pos > n) BEGIN SET pos = n END
+  SET idx = first + pos
+  SET where = fx_off + idx * 0x30
+  INSERT_BYTES where 0x30
+  WRITE_SHORT where opcode
+  WRITE_BYTE (where + 0x02) target
+  WRITE_BYTE (where + 0x03) power
+  WRITE_LONG (where + 0x04) parameter1
+  WRITE_LONG (where + 0x08) parameter2
+  WRITE_BYTE (where + 0x0c) timing
+  WRITE_BYTE (where + 0x0d) resist_dispel
+  WRITE_LONG (where + 0x0e) duration
+  WRITE_BYTE (where + 0x12) probability1
+  WRITE_BYTE (where + 0x13) probability2
+  WRITE_ASCIIE (where + 0x14) ~%resource%~ #8
+  WRITE_LONG (where + 0x2c) special
+  PATCH_IF (ab_off > fx_off) AND (ab_off >= where) BEGIN
+    SET ab_off += 0x30
+    WRITE_LONG 0x64 ab_off
+  END
+  PATCH_IF (cf_cnt > 0) AND (cf_idx >= idx) BEGIN
+    WRITE_SHORT 0x6e (cf_idx + 1)
+  END
+  FOR (a = 0; a < ab_cnt; ++a) BEGIN
+    READ_SHORT (ab_off + a * 0x28 + 0x1e) an
+    READ_SHORT (ab_off + a * 0x28 + 0x20) afirst
+    PATCH_IF (a = ability) BEGIN
+      WRITE_SHORT (ab_off + a * 0x28 + 0x1e) (an + 1)
+    END ELSE PATCH_IF (afirst >= idx) AND ((an > 0) OR (afirst > idx)) BEGIN
+      WRITE_SHORT (ab_off + a * 0x28 + 0x20) (afirst + 1)
+    END
+  END
+END
+
+DEFINE_PATCH_FUNCTION cbr_fs_spl_delete_effect
+  INT_VAR index = 0
+BEGIN
+  READ_LONG 0x64 ab_off
+  READ_SHORT 0x68 ab_cnt
+  READ_LONG 0x6a fx_off
+  READ_SHORT 0x6e cf_idx
+  READ_SHORT 0x70 cf_cnt
+  SET where = fx_off + index * 0x30
+  DELETE_BYTES where 0x30
+  PATCH_IF (ab_off > where) BEGIN
+    SET ab_off -= 0x30
+    WRITE_LONG 0x64 ab_off
+  END
+  PATCH_IF (cf_cnt > 0) AND (cf_idx > index) BEGIN
+    WRITE_SHORT 0x6e (cf_idx - 1)
+  END
+  FOR (a = 0; a < ab_cnt; ++a) BEGIN
+    READ_SHORT (ab_off + a * 0x28 + 0x1e) an
+    READ_SHORT (ab_off + a * 0x28 + 0x20) afirst
+    PATCH_IF (an > 0) AND (index >= afirst) AND (index < afirst + an) BEGIN
+      WRITE_SHORT (ab_off + a * 0x28 + 0x1e) (an - 1)
+    END ELSE PATCH_IF (afirst > index) BEGIN
+      WRITE_SHORT (ab_off + a * 0x28 + 0x20) (afirst - 1)
+    END
+  END
+END
+
+DEFINE_PATCH_FUNCTION cbr_fs_itm_insert_eq
+  INT_VAR opcode = 0 target = 1 power = 0 parameter1 = 0 parameter2 = 0
+          timing = 2 resist_dispel = 0 duration = 0 probability1 = 100 probability2 = 0
+          special = 0
+  STR_VAR resource = ~~
+BEGIN
+  READ_LONG 0x64 ab_off
+  READ_SHORT 0x68 ab_cnt
+  READ_LONG 0x6a fx_off
+  READ_SHORT 0x6e eq_first
+  READ_SHORT 0x70 eq_cnt
+  SET idx = eq_first + eq_cnt
+  SET where = fx_off + idx * 0x30
+  INSERT_BYTES where 0x30
+  WRITE_SHORT where opcode
+  WRITE_BYTE (where + 0x02) target
+  WRITE_BYTE (where + 0x03) power
+  WRITE_LONG (where + 0x04) parameter1
+  WRITE_LONG (where + 0x08) parameter2
+  WRITE_BYTE (where + 0x0c) timing
+  WRITE_BYTE (where + 0x0d) resist_dispel
+  WRITE_LONG (where + 0x0e) duration
+  WRITE_BYTE (where + 0x12) probability1
+  WRITE_BYTE (where + 0x13) probability2
+  WRITE_ASCIIE (where + 0x14) ~%resource%~ #8
+  WRITE_LONG (where + 0x2c) special
+  PATCH_IF (ab_off > fx_off) AND (ab_off >= where) BEGIN
+    SET ab_off += 0x30
+    WRITE_LONG 0x64 ab_off
+  END
+  WRITE_SHORT 0x70 (eq_cnt + 1)
+  FOR (a = 0; a < ab_cnt; ++a) BEGIN
+    READ_SHORT (ab_off + a * 0x38 + 0x1e) n
+    READ_SHORT (ab_off + a * 0x38 + 0x20) first
+    PATCH_IF (first >= idx) AND ((n > 0) OR (first > idx)) BEGIN
+      WRITE_SHORT (ab_off + a * 0x38 + 0x20) (first + 1)
+    END
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbr_fs_ensure_splstate
+  INT_VAR preferred = 5
+  STR_VAR symbol = ~RED_FIRESHIELD~
+  RET state
+BEGIN
+  CLEAR_IDS_MAP
+  OUTER_SET state = IDS_OF_SYMBOL (~splstate~ ~%symbol%~)
+  ACTION_IF (state < 0) BEGIN
+    LAF cbr_setup_ids STR_VAR file = ~SPLSTATE.IDS~ END
+    COPY ~override/SPLSTATE.IDS~ ~override/SPLSTATE.IDS~
+      FOR (i = 0; i < 256; ++i) BEGIN SET $cbr_fs_used(~%i%~) = 0 END
+      READ_ASCII 0 contents (BUFFER_LENGTH)
+      INNER_PATCH ~%contents%~ BEGIN
+        REPLACE_EVALUATE
+          ~^[ %TAB%]*\([^ %TAB%%WNL%%MNL%%LNL%]+\)[ %TAB%]+\([^ %TAB%%WNL%%MNL%%LNL%]+\)~
+        BEGIN
+          PATCH_IF IS_AN_INT ~%MATCH1%~ BEGIN
+            SET val = MATCH1
+            PATCH_IF (val >= 0) AND (val <= 255) BEGIN
+              SET $cbr_fs_used(~%val%~) = 1
+            END
+          END
+        END ~~
+      END
+      PATCH_IF (preferred >= 1) AND (preferred <= 255) AND NOT $cbr_fs_used(~%preferred%~) BEGIN
+        SET state = preferred
+      END ELSE BEGIN
+        FOR (i = 1; i < 256 AND state < 0; ++i) BEGIN
+          PATCH_IF NOT $cbr_fs_used(~%i%~) BEGIN SET state = i END
+        END
+      END
+      PATCH_IF (state < 0) BEGIN
+        PATCH_FAIL ~CBR Fireshield/Insects: no free slot in SPLSTATE.IDS for %symbol%.~
+      END
+      SPRINT row ~%state% %symbol%%LNL%~
+      PATCH_IF BUFFER_LENGTH > 0 BEGIN
+        READ_BYTE (BUFFER_LENGTH - 1) last
+        PATCH_IF (last != 10) AND (last != 13) BEGIN SPRINT row ~%LNL%%row%~ END
+      END
+      SET at = BUFFER_LENGTH
+      INSERT_BYTES at (STRING_LENGTH ~%row%~)
+      WRITE_ASCIIE at ~%row%~
+    BUT_ONLY
+    CLEAR_IDS_MAP
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbr_fs_ensure_splprot
+  INT_VAR stat = 0 value = 0 relation = 0
+  RET row_index
+BEGIN
+  ACTION_IF NOT FILE_EXISTS_IN_GAME ~SPLPROT.2DA~ BEGIN
+    FAIL ~CBR Fireshield/Insects: SPLPROT.2DA is required.~
+  END
+  OUTER_SET row_index = (0 - 1)
+  COPY_EXISTING ~SPLPROT.2DA~ ~override~
+    SET cols = 4
+    READ_2DA_ENTRIES_NOW rows cols
+    FOR (r = 0; r < rows AND row_index < 0; ++r) BEGIN
+      READ_2DA_ENTRY_FORMER rows r 1 sv
+      READ_2DA_ENTRY_FORMER rows r 2 vv
+      READ_2DA_ENTRY_FORMER rows r 3 rv
+      PATCH_IF IS_AN_INT ~%sv%~ AND IS_AN_INT ~%rv%~ BEGIN
+        SET stat_match = (sv = stat) OR ((stat = 0x112) AND (sv = 274))
+        SET val_match = 0
+        PATCH_IF (value < 0) BEGIN
+          PATCH_IF (~%vv%~ STRING_EQUAL ~-1~) BEGIN SET val_match = 1 END
+        END ELSE PATCH_IF IS_AN_INT ~%vv%~ AND (vv = value) BEGIN
+          SET val_match = 1
+        END
+        PATCH_IF stat_match AND val_match AND (rv = relation) BEGIN
+          SET row_index = r
+        END
+      END
+    END
+    PATCH_IF (row_index < 0) BEGIN
+      SET row_index = rows
+      PATCH_IF (value < 0) BEGIN SPRINT val_str ~-1~ END ELSE BEGIN SPRINT val_str ~%value%~ END
+      SPRINT new_row ~%row_index% %stat% %val_str% %relation%%LNL%~
+      PATCH_IF BUFFER_LENGTH > 0 BEGIN
+        READ_BYTE (BUFFER_LENGTH - 1) last
+        PATCH_IF (last != 10) AND (last != 13) BEGIN SPRINT new_row ~%LNL%%new_row%~ END
+      END
+      SET at = BUFFER_LENGTH
+      INSERT_BYTES at (STRING_LENGTH ~%new_row%~)
+      WRITE_ASCIIE at ~%new_row%~
+    END
+  BUT_ONLY
+END
+
+DEFINE_ACTION_FUNCTION cbr_fs_build_dispersal_spl
+BEGIN
+  COPY ~cbr_fs_empty~ ~override/CBRFSIN.SPL~
+    SET fx_count = 16
+    SET ab_off = 0x72
+    SET fx_off = ab_off + 0x28
+    SET total = fx_off + fx_count * 0x30
+    INSERT_BYTES 0 total
+    WRITE_ASCII 0 ~SPL V1  ~ #8
+    WRITE_LONG 0x08 (0 - 1)
+    WRITE_LONG 0x0c (0 - 1)
+    WRITE_SHORT 0x1c 4
+    WRITE_LONG 0x34 1
+    WRITE_LONG 0x50 (0 - 1)
+    WRITE_LONG 0x54 (0 - 1)
+    WRITE_LONG 0x64 ab_off
+    WRITE_SHORT 0x68 1
+    WRITE_LONG 0x6a fx_off
+    // Single self-targeted non-projectile ability holding 16 op321 removals
+    WRITE_BYTE ab_off 1
+    WRITE_SHORT (ab_off + 0x02) 4
+    WRITE_BYTE (ab_off + 0x0c) 5
+    WRITE_BYTE (ab_off + 0x0d) 1
+    WRITE_SHORT (ab_off + 0x10) 1
+    WRITE_SHORT (ab_off + 0x1e) fx_count
+    WRITE_SHORT (ab_off + 0x20) 0
+    WRITE_SHORT (ab_off + 0x22) 1
+    WRITE_SHORT (ab_off + 0x24) 1
+    WRITE_SHORT (ab_off + 0x26) 1
+    SET idx = 0
+    PATCH_FOR_EACH res IN
+      ~SPPR717D~ ~SPPR717C~ ~SPPR717B~ ~SPPR717A~ ~SPPR717~
+      ~SPPR517D~ ~SPPR517C~ ~SPPR517B~ ~SPPR517A~ ~SPPR517~
+      ~SPPR319C~ ~SPPR319B~ ~SPPR319A~ ~SPPR319~
+      ~SPIN689D~ ~SPIN689~
+    BEGIN
+      SET fx = fx_off + idx * 0x30
+      WRITE_SHORT fx 321
+      WRITE_BYTE (fx + 0x02) 2
+      WRITE_BYTE (fx + 0x0c) 1
+      WRITE_BYTE (fx + 0x12) 100
+      WRITE_ASCIIE (fx + 0x14) ~%res%~ #8
+      SET idx += 1
+    END
+END
+
+DEFINE_PATCH_FUNCTION cbr_fs_strip_managed_guards
+  INT_VAR ability = 0 stat_row = 0 state_row = 0 red = 0 blue = 0 strip_326 = 0
+  STR_VAR self_res = ~~
+BEGIN
+  READ_LONG 0x64 ab_off
+  READ_SHORT (ab_off + ability * 0x28 + 0x1e) n
+  READ_SHORT (ab_off + ability * 0x28 + 0x20) first
+  FOR (i = n - 1; i >= 0; --i) BEGIN
+    READ_LONG 0x6a fx_off
+    SET fx = fx_off + (first + i) * 0x30
+    READ_SHORT fx op
+    READ_LONG (fx + 0x04) p1
+    READ_LONG (fx + 0x08) p2
+    READ_ASCII (fx + 0x14) res (8) NULL
+    TO_UPPER res
+    SET kill = 0
+    PATCH_IF (op = 318) AND (~%res%~ STRING_EQUAL_CASE ~%self_res%~) BEGIN
+      PATCH_IF ((p2 = stat_row) AND (p1 = 0)) OR ((p2 = state_row) AND ((p1 = red) OR (p1 = blue))) BEGIN
+        SET kill = 1
+      END
+    END
+    PATCH_IF strip_326 AND (op = 326) AND (~%res%~ STRING_EQUAL_CASE ~CBRFSIN~) BEGIN
+      SET kill = 1
+    END
+    PATCH_IF kill BEGIN
+      LPF cbr_fs_spl_delete_effect INT_VAR index = (first + i) END
+    END
+  END
+END
+
+DEFINE_PATCH_FUNCTION cbr_fs_patch_entry_spl
+  INT_VAR stat_row = 0 state_row = 0 red = 0 blue = 0
+  STR_VAR self_res = ~~
+BEGIN
+  LPF cbr_fs_spl_valid STR_VAR resource_name = EVAL ~%SOURCE_FILE%~ RET readable END
+  PATCH_IF readable BEGIN
+    READ_SHORT 0x68 ab_cnt
+    FOR (a = 0; a < ab_cnt; ++a) BEGIN
+      LPF cbr_fs_strip_managed_guards INT_VAR ability = a stat_row state_row red blue strip_326 = 0 STR_VAR self_res END
+      SET pos = 0
+      LPF cbr_fs_spl_insert_effect INT_VAR ability = a position = pos opcode = 318 target = 2 parameter1 = 0 parameter2 = stat_row timing = 0 duration = 1 probability1 = 100 STR_VAR resource = EVAL ~%self_res%~ END
+      SET pos += 1
+      LPF cbr_fs_spl_insert_effect INT_VAR ability = a position = pos opcode = 318 target = 2 parameter1 = red parameter2 = state_row timing = 0 duration = 1 probability1 = 100 STR_VAR resource = EVAL ~%self_res%~ END
+      SET pos += 1
+      LPF cbr_fs_spl_insert_effect INT_VAR ability = a position = pos opcode = 318 target = 2 parameter1 = blue parameter2 = state_row timing = 0 duration = 1 probability1 = 100 STR_VAR resource = EVAL ~%self_res%~ END
+    END
+  END
+END
+
+DEFINE_PATCH_FUNCTION cbr_fs_patch_tick_spl
+  INT_VAR stat_row = 0 state_row = 0 red = 0 blue = 0
+  STR_VAR self_res = ~~
+BEGIN
+  LPF cbr_fs_spl_valid STR_VAR resource_name = EVAL ~%SOURCE_FILE%~ RET readable END
+  PATCH_IF readable BEGIN
+    READ_SHORT 0x68 ab_cnt
+    FOR (a = 0; a < ab_cnt; ++a) BEGIN
+      LPF cbr_fs_strip_managed_guards INT_VAR ability = a stat_row state_row red blue strip_326 = 1 STR_VAR self_res END
+      SET pos = 0
+      LPF cbr_fs_spl_insert_effect INT_VAR ability = a position = pos opcode = 326 target = 2 parameter1 = 0 parameter2 = stat_row timing = 1 duration = 0 probability1 = 100 STR_VAR resource = ~CBRFSIN~ END
+      SET pos += 1
+      LPF cbr_fs_spl_insert_effect INT_VAR ability = a position = pos opcode = 318 target = 2 parameter1 = 0 parameter2 = stat_row timing = 0 duration = 1 probability1 = 100 STR_VAR resource = EVAL ~%self_res%~ END
+      SET pos += 1
+      LPF cbr_fs_spl_insert_effect INT_VAR ability = a position = pos opcode = 326 target = 2 parameter1 = red parameter2 = state_row timing = 1 duration = 0 probability1 = 100 STR_VAR resource = ~CBRFSIN~ END
+      SET pos += 1
+      LPF cbr_fs_spl_insert_effect INT_VAR ability = a position = pos opcode = 318 target = 2 parameter1 = red parameter2 = state_row timing = 0 duration = 1 probability1 = 100 STR_VAR resource = EVAL ~%self_res%~ END
+      SET pos += 1
+      LPF cbr_fs_spl_insert_effect INT_VAR ability = a position = pos opcode = 326 target = 2 parameter1 = blue parameter2 = state_row timing = 1 duration = 0 probability1 = 100 STR_VAR resource = ~CBRFSIN~ END
+      SET pos += 1
+      LPF cbr_fs_spl_insert_effect INT_VAR ability = a position = pos opcode = 318 target = 2 parameter1 = blue parameter2 = state_row timing = 0 duration = 1 probability1 = 100 STR_VAR resource = EVAL ~%self_res%~ END
+    END
+  END
+END
+
+DEFINE_PATCH_FUNCTION cbr_fs_patch_itm
+  INT_VAR fire_val = 1 state = 0 red = 0 blue = 0 add_shield = 1 is_hgsalf = 0 has_spwi418d = 0
+  STR_VAR swarm_blocks = ~~
+BEGIN
+  LPF cbr_fs_itm_valid STR_VAR resource_name = EVAL ~%SOURCE_FILE%~ RET readable END
+  PATCH_IF readable BEGIN
+    READ_SHORT 0x70 eq_cnt
+    SET has_232 = 0
+    FOR (i = eq_cnt - 1; i >= 0; --i) BEGIN
+      READ_LONG 0x64 ab_off
+      READ_SHORT 0x68 ab_cnt
+      READ_LONG 0x6a fx_off
+      READ_SHORT 0x6e eq_first
+      READ_SHORT 0x70 cur_cnt
+      SET idx = eq_first + i
+      SET fx = fx_off + idx * 0x30
+      READ_SHORT fx op
+      READ_LONG (fx + 0x08) p2
+      READ_ASCII (fx + 0x14) res (8) NULL
+      TO_UPPER res
+      PATCH_IF (op = 232) BEGIN SET has_232 = 1 END
+      SET kill = 0
+      PATCH_IF (op = 206) AND !(~%res%~ STRING_EQUAL ~~) AND (INDEX (CASE_SENSITIVE EXACT_MATCH ~ %res% ~ ~%swarm_blocks%~) >= 0) BEGIN
+        SET kill = 1
+      END
+      PATCH_IF (add_shield != 0) AND (((op = 233) AND (p2 = 125)) OR ((op = 328) AND ((p2 = red) OR (p2 = blue)))) BEGIN
+        SET kill = 1
+      END
+      PATCH_IF kill BEGIN
+        DELETE_BYTES fx 0x30
+        PATCH_IF (ab_off > fx) BEGIN
+          SET ab_off -= 0x30
+          WRITE_LONG 0x64 ab_off
+        END
+        WRITE_SHORT 0x70 (cur_cnt - 1)
+        FOR (a = 0; a < ab_cnt; ++a) BEGIN
+          READ_SHORT (ab_off + a * 0x38 + 0x20) first
+          PATCH_IF (first > idx) BEGIN
+            WRITE_SHORT (ab_off + a * 0x38 + 0x20) (first - 1)
+          END
+        END
+      END
+    END
+    PATCH_IF (add_shield != 0) BEGIN
+      LPF cbr_fs_itm_insert_eq INT_VAR opcode = 233 target = 1 parameter1 = fire_val parameter2 = 125 timing = 2 probability1 = 100 END
+      LPF cbr_fs_itm_insert_eq INT_VAR opcode = 328 target = 1 parameter1 = 0 parameter2 = state timing = 2 probability1 = 100 special = 1 END
+    END
+    SET tok_cnt = 0
+    INNER_PATCH ~%swarm_blocks%~ BEGIN
+      REPLACE_EVALUATE ~[^ ]+~ BEGIN
+        SPRINT $cbr_tok(~%tok_cnt%~) ~%MATCH0%~
+        SET tok_cnt += 1
+      END ~%MATCH0%~
+    END
+    FOR (k = 0; k < tok_cnt; ++k) BEGIN
+      SPRINT one $cbr_tok(~%k%~)
+      LPF cbr_fs_itm_insert_eq INT_VAR opcode = 206 target = 1 timing = 2 probability1 = 100 STR_VAR resource = EVAL ~%one%~ END
+    END
+    PATCH_IF is_hgsalf AND NOT has_232 AND has_spwi418d BEGIN
+      LPF cbr_fs_itm_insert_eq INT_VAR opcode = 232 target = 1 parameter1 = 1 parameter2 = 0 timing = 2 probability1 = 100 STR_VAR resource = ~SPWI418D~ END
+    END
+  END
+END
+
+DEFINE_PATCH_FUNCTION cbr_fs_patch_spl
+  INT_VAR fire_val = 1 state = 0 red = 0 blue = 0 add_shield = 0 dispel_mode = 3
+  STR_VAR swarm_clears = ~~ swarm_blocks = ~~
+BEGIN
+  LPF cbr_fs_spl_valid STR_VAR resource_name = EVAL ~%SOURCE_FILE%~ RET readable END
+  PATCH_IF readable BEGIN
+    READ_SHORT 0x68 ab_cnt
+    FOR (a = 0; a < ab_cnt; ++a) BEGIN
+      READ_LONG 0x64 ab_off
+      READ_SHORT (ab_off + a * 0x28 + 0x1e) n
+      READ_SHORT (ab_off + a * 0x28 + 0x20) first
+      FOR (i = n - 1; i >= 0; --i) BEGIN
+        READ_LONG 0x6a fx_off
+        SET fx = fx_off + (first + i) * 0x30
+        READ_SHORT fx op
+        READ_LONG (fx + 0x08) p2
+        READ_ASCII (fx + 0x14) res (8) NULL
+        TO_UPPER res
+        SET kill = 0
+        PATCH_IF (op = 321) AND !(~%res%~ STRING_EQUAL ~~) AND (INDEX (CASE_SENSITIVE EXACT_MATCH ~ %res% ~ ~%swarm_clears%~) >= 0) BEGIN
+          SET kill = 1
+        END
+        PATCH_IF (add_shield != 0) BEGIN
+          PATCH_IF ((op = 206) AND !(~%res%~ STRING_EQUAL ~~) AND (INDEX (CASE_SENSITIVE EXACT_MATCH ~ %res% ~ ~%swarm_blocks%~) >= 0))
+                OR ((op = 233) AND (p2 = 125))
+                OR ((op = 328) AND ((p2 = red) OR (p2 = blue))) BEGIN
+            SET kill = 1
+          END
+        END
+        PATCH_IF kill BEGIN
+          LPF cbr_fs_spl_delete_effect INT_VAR index = (first + i) END
+        END
+      END
+      SET shield_timing = 9
+      SET shield_dur = 0
+      PATCH_IF (add_shield != 0) BEGIN
+        READ_LONG 0x64 ab_off
+        READ_LONG 0x6a fx_off
+        READ_SHORT (ab_off + a * 0x28 + 0x1e) n
+        READ_SHORT (ab_off + a * 0x28 + 0x20) first
+        SET max_dur = 0
+        FOR (i = 0; i < n; ++i) BEGIN
+          SET fx = fx_off + (first + i) * 0x30
+          READ_BYTE (fx + 0x0c) tim
+          READ_LONG (fx + 0x0e) dur
+          PATCH_IF (tim = 0) AND (dur > max_dur) BEGIN
+            SET max_dur = dur
+          END
+        END
+        PATCH_IF (max_dur > 0) BEGIN
+          SET shield_timing = 0
+          SET shield_dur = max_dur
+        END
+      END
+      // Insert op321 dispersal first, then (if add_shield) stat 125 / state / op206 BEFORE any op232 or op177.
+      SET pos = 0
+      SET clr_cnt = 0
+      INNER_PATCH ~%swarm_clears%~ BEGIN
+        REPLACE_EVALUATE ~[^ ]+~ BEGIN
+          SPRINT $cbr_clr(~%clr_cnt%~) ~%MATCH0%~
+          SET clr_cnt += 1
+        END ~%MATCH0%~
+      END
+      FOR (k = 0; k < clr_cnt; ++k) BEGIN
+        SPRINT one $cbr_clr(~%k%~)
+        LPF cbr_fs_spl_insert_effect INT_VAR ability = a position = pos opcode = 321 target = 1 timing = 1 resist_dispel = dispel_mode probability1 = 100 STR_VAR resource = EVAL ~%one%~ END
+        SET pos += 1
+      END
+      PATCH_IF (add_shield != 0) BEGIN
+        LPF cbr_fs_spl_insert_effect INT_VAR ability = a position = pos opcode = 233 target = 1 parameter1 = fire_val parameter2 = 125 timing = shield_timing resist_dispel = dispel_mode duration = shield_dur probability1 = 100 END
+        SET pos += 1
+        LPF cbr_fs_spl_insert_effect INT_VAR ability = a position = pos opcode = 328 target = 1 parameter1 = 0 parameter2 = state timing = shield_timing resist_dispel = dispel_mode duration = shield_dur probability1 = 100 special = 1 END
+        SET pos += 1
+        SET blk_cnt = 0
+        INNER_PATCH ~%swarm_blocks%~ BEGIN
+          REPLACE_EVALUATE ~[^ ]+~ BEGIN
+            SPRINT $cbr_blk(~%blk_cnt%~) ~%MATCH0%~
+            SET blk_cnt += 1
+          END ~%MATCH0%~
+        END
+        FOR (k = 0; k < blk_cnt; ++k) BEGIN
+          SPRINT one $cbr_blk(~%k%~)
+          LPF cbr_fs_spl_insert_effect INT_VAR ability = a position = pos opcode = 206 target = 1 timing = shield_timing resist_dispel = dispel_mode duration = shield_dur probability1 = 100 STR_VAR resource = EVAL ~%one%~ END
+          SET pos += 1
+        END
+      END
+    END
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbr_install_fireshield_insects
+BEGIN
+  LAF cbr_fs_ensure_splstate INT_VAR preferred = 5 STR_VAR symbol = ~RED_FIRESHIELD~ RET red = state END
+  LAF cbr_fs_ensure_splstate INT_VAR preferred = 6 STR_VAR symbol = ~BLUE_FIRESHIELD~ RET blue = state END
+  LAF cbr_fs_ensure_splprot INT_VAR stat = 125 value = 1 relation = 4 RET stat125_row = row_index END
+  LAF cbr_fs_ensure_splprot INT_VAR stat = 0x112 value = (0 - 1) relation = 1 RET splstate_row = row_index END
+
+  LAF cbr_fs_build_dispersal_spl END
+
+  // Collect swarm entry & dispersal resrefs present in the installed game.
+  OUTER_SPRINT swarm_blocks ~ ~
+  ACTION_FOR_EACH res IN ~SPPR319A~ ~SPPR517A~ ~SPPR517D~ ~SPPR717A~ ~SPPR717D~ ~SPIN689D~ ~SPIN689~ ~SPPR319~ ~SPPR517~ ~SPPR717~ BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%res%.SPL~ BEGIN
+      OUTER_SPRINT swarm_blocks ~%swarm_blocks%%res% ~
+    END
+  END
+  OUTER_SPRINT swarm_clears ~ ~
+  ACTION_FOR_EACH res IN
+    ~SPPR717D~ ~SPPR717C~ ~SPPR717B~ ~SPPR717A~ ~SPPR717~
+    ~SPPR517D~ ~SPPR517C~ ~SPPR517B~ ~SPPR517A~ ~SPPR517~
+    ~SPPR319C~ ~SPPR319B~ ~SPPR319A~ ~SPPR319~
+    ~SPIN689D~ ~SPIN689~
+  BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%res%.SPL~ BEGIN
+      OUTER_SPRINT swarm_clears ~%swarm_clears%%res% ~
+    END
+  END
+
+  // 1. Entry insect spells: block all Fire/Frost Shields (stat 125 >= 1, RED_FIRESHIELD, BLUE_FIRESHIELD)
+  ACTION_FOR_EACH res IN ~SPPR319A~ ~SPPR517A~ ~SPPR517D~ ~SPPR717A~ ~SPPR717D~ ~SPIN689D~ BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%res%.SPL~ BEGIN
+      COPY_EXISTING ~%res%.SPL~ ~override~
+        LPF cbr_fs_patch_entry_spl INT_VAR stat_row = stat125_row state_row = splstate_row red blue STR_VAR self_res = EVAL ~%res%~ END
+      BUT_ONLY
+    END
+  END
+  ACTION_IF FILE_EXISTS_IN_GAME ~SPIN689.SPL~ AND NOT FILE_EXISTS_IN_GAME ~SPIN689D.SPL~ BEGIN
+    COPY_EXISTING ~SPIN689.SPL~ ~override~
+      LPF cbr_fs_patch_entry_spl INT_VAR stat_row = stat125_row state_row = splstate_row red blue STR_VAR self_res = ~SPIN689~ END
+    BUT_ONLY
+  END
+
+  // 2. Per-round tick subspells: disperse active swarm mid-duration + abort tick if shield gained after entry
+  ACTION_FOR_EACH res IN ~SPPR319B~ ~SPPR517B~ ~SPPR717B~ ~IPDAM1~ ~IPDAM2~ BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%res%.SPL~ BEGIN
+      COPY_EXISTING ~%res%.SPL~ ~override~
+        LPF cbr_fs_patch_tick_spl INT_VAR stat_row = stat125_row state_row = splstate_row red blue STR_VAR self_res = EVAL ~%res%~ END
+      BUT_ONLY
+    END
+  END
+
+  // 3. Fire/Frost Shield and Elemental/Salamander items (IF FILE_EXISTS_IN_GAME)
+  OUTER_SET has_spwi418d = FILE_EXISTS_IN_GAME ~SPWI418D.SPL~ ? 1 : 0
+  ACTION_FOR_EACH item IN
+    ~plysala~ ~salgrfir~ ~hgsalf~ ~bdsalf01~ ~fsalring~ ~salfire~
+    ~dw#shsal~ ~dw#shnsa~ ~dw#shfir~ ~dw#shnfi~ ~dw#skrng~
+    ~drufir~ ~firern~ ~cdidrfe~ ~felem~ ~elemimix~ ~elemzaam~ ~c0krobe1~
+  BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%item%.itm~ BEGIN
+      OUTER_SET is_hgsalf = (~%item%~ STRING_EQUAL_CASE ~hgsalf~) ? 1 : 0
+      COPY_EXISTING ~%item%.itm~ ~override~
+        LPF cbr_fs_patch_itm INT_VAR fire_val = 1 state = red red blue add_shield = 1 is_hgsalf has_spwi418d STR_VAR swarm_blocks END
+      BUT_ONLY
+    END
+  END
+
+  ACTION_FOR_EACH item IN ~salgrice~ ~csalring~ ~salfros~ ~elemcryo~ ~elemhydr~ BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%item%.itm~ BEGIN
+      COPY_EXISTING ~%item%.itm~ ~override~
+        LPF cbr_fs_patch_itm INT_VAR fire_val = 2 state = blue red blue add_shield = 1 STR_VAR swarm_blocks END
+      BUT_ONLY
+    END
+  END
+
+  ACTION_FOR_EACH item IN ~druear~ ~earthrn~ ~cdidree~ ~eelem~ ~welem~ ~cdshwele~ BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%item%.itm~ BEGIN
+      COPY_EXISTING ~%item%.itm~ ~override~
+        LPF cbr_fs_patch_itm INT_VAR fire_val = 0 state = 0 red blue add_shield = 0 STR_VAR swarm_blocks END
+      BUT_ONLY
+    END
+  END
+
+  // 4. Fire/Frost Shield and Elemental/Salamander spells (effects inserted BEFORE op232/op177)
+  ACTION_FOR_EACH spell IN ~spwi418~ ~sppr730~ ~spcl237~ ~balshld~ ~spin644~ ~finbalor~ ~dwsw418~ ~dwsp730~ ~dwwp418~ ~dwwi418~ BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%spell%.spl~ BEGIN
+      OUTER_SET dispel_mode = (~%spell%~ STRING_EQUAL_CASE ~spcl237~ OR ~%spell%~ STRING_EQUAL_CASE ~balshld~ OR ~%spell%~ STRING_EQUAL_CASE ~spin644~ OR ~%spell%~ STRING_EQUAL_CASE ~finbalor~) ? 2 : 3
+      COPY_EXISTING ~%spell%.spl~ ~override~
+        LPF cbr_fs_patch_spl INT_VAR fire_val = 1 state = red red blue add_shield = 1 dispel_mode STR_VAR swarm_clears swarm_blocks END
+      BUT_ONLY
+    END
+  END
+
+  ACTION_FOR_EACH spell IN ~spwi403~ ~1tarss~ ~dwsw403~ ~dwwp403~ ~dwwi403~ BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%spell%.spl~ BEGIN
+      COPY_EXISTING ~%spell%.spl~ ~override~
+        LPF cbr_fs_patch_spl INT_VAR fire_val = 2 state = blue red blue add_shield = 1 dispel_mode = 3 STR_VAR swarm_clears swarm_blocks END
+      BUT_ONLY
+    END
+  END
+
+  ACTION_FOR_EACH spell IN ~spcl634~ ~sppr731~ ~sppr732~ ~cdidrfe~ ~cdidree~ ~spcl112~ ~spcl113~ ~spcl114~ ~spin156~ ~spin157~ BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%spell%.spl~ BEGIN
+      COPY_EXISTING ~%spell%.spl~ ~override~
+        LPF cbr_fs_patch_spl INT_VAR add_shield = 0 dispel_mode = 2 STR_VAR swarm_clears swarm_blocks END
+      BUT_ONLY
+    END
+  END
+END

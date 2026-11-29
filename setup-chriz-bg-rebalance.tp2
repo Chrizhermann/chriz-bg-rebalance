@@ -1,6 +1,6 @@
 BACKUP ~weidu_external/backup/chriz-bg-rebalance~
 AUTHOR ~Christopher Hermann (github.com/Chrizhermann/chriz-bg-rebalance)~
-VERSION ~v0.8.13~
+VERSION ~v0.8.14~
 
 // Load the tested transformation library and define one installer wrapper for
 // all Tempus Holy Power compatibility choices. WeiDU's backup namespace is
@@ -34,6 +34,7 @@ ALWAYS
   INCLUDE ~chriz-bg-rebalance/lib/round_clock.tpa~
   INCLUDE ~chriz-bg-rebalance/lib/class_weapon_access.tpa~
   INCLUDE ~chriz-bg-rebalance/lib/ducal_palace.tpa~
+  INCLUDE ~chriz-bg-rebalance/lib/fireshield_insects.tpa~
 
 
   DEFINE_ACTION_FUNCTION cbr_setup_spell
@@ -1540,6 +1541,10 @@ ACTION_FOR_EACH cbr_sp_default_kit IN BLADE SKALD BEGIN
     STR_VAR kit_symbol = EVAL ~%cbr_sp_default_kit%~ slot_table = ~CBRBG6~ description_section = ~Disadvantages~ progression_text = EVAL ~%cbr_sp_bg6_text%~
   END
 END
+
+BEGIN @303 DESIGNATED 303 GROUP @1300 LABEL ~cbr_fireshield_insect_immunity~
+REQUIRE_PREDICATE (GAME_IS ~bgee bg2ee eet iwdee~) @9303
+LAF cbr_install_fireshield_insects END
 
 BEGIN @310 DESIGNATED 310 GROUP @1300 LABEL ~cbr_party_physical_resistance_90~
 REQUIRE_PREDICATE (GAME_IS ~bg2ee eet~) @9315

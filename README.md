@@ -1,7 +1,7 @@
 # BG Rebalance (`chriz-bg-rebalance`)
 
 Gameplay balance adjustments, spell and item fixes, True Time Stop, Round Clock, and
-class/kit revisions for **BG2:EE**, **EET**, **BG:EE/SoD**, and **IWD:EE** (**v0.8.13**).
+class/kit revisions for **BG2:EE**, **EET**, **BG:EE/SoD**, and **IWD:EE** (**v0.8.14**).
 Part of **[Chriz Easy BG](https://bg.chrizfader.org/collection)**.
 
 **[Rules & Balance](https://bg.chrizfader.org/rules)** · **[Chriz Easy BG](https://bg.chrizfader.org/collection)** · **[Latest Release](https://github.com/Chrizhermann/chriz-bg-rebalance/releases/latest)**
@@ -28,6 +28,9 @@ Part of **[Chriz Easy BG](https://bg.chrizfader.org/collection)**.
 - **Spell & item balance (`200`–`340`):**
   - **Flail of the Ages (`302`):** Adds a save vs. breath against on-hit Slow (-2/-4/-6)
     and lets the +5 flail keep Free Action while allowing Haste and Improved Haste.
+  - **Fire Shield, Salamander & Elemental insect immunity (`303`):** Ensures every
+    Fire/Frost Shield, Salamander aura, and Elemental/Salamander form blocks and disperses
+    Summon Insects, Insect Plague, Creeping Doom, and Black Dragon Insect Plague.
   - **Potion & Heroism uniqueness (`330`–`332`):** Caps temporary potion types to one
     active dose at a time (`331` exempts Potions of Genius) and keeps Heroism, Greater
     Heroism, and Potion of Heroism mutually exclusive.
@@ -104,6 +107,7 @@ Install either standalone package *or* the matching component in the full instal
 | 220 | SR adjustments | Bracers of Blinding Strike: self-only SR Improved Haste |
 | 301 | Cross-cutting | Emotion, Courage / Emotion, Hope — mutually exclusive beneficial emotions |
 | 302 | Cross-cutting | Flail of the Ages: save vs. breath against Slow; +5 allows Haste |
+| 303 | Cross-cutting | Fire Shield, Salamander & Elemental Transformation immunity to insect swarms |
 | 310 | Cross-cutting | EEex party physical resistance: half above 80%, 90% max (short immunities stay 100%) |
 | 320 | Cross-cutting | Combat clouds: 75% damage resistance instead of invulnerability |
 | 330 / 331 | Cross-cutting | Potion uniqueness: one active dose per type (`331` exempts Potions of Genius) |
