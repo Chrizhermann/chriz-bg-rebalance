@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.8.14 — 2026-11-30
+
+- Fire Shield, Salamander & Elemental Transformation insect immunity (`303`, `cbr_fireshield_insect_immunity`):
+  supports BG:EE, SoD, BG2:EE, EET, and IWD:EE (with or without Spell Revisions / SCS).
+- Hardens *Summon Insects*, *Insect Plague*, *Creeping Doom* (`SPPR319/517/717` `A`/`B`/`D` and
+  `IPDAM1`/`IPDAM2`), and *Black Dragon Insect Plague* (`SPIN689`/`SPIN689D`) to check `stat 125 >= 1`,
+  `RED_FIRESHIELD`, and `BLUE_FIRESHIELD`, and to disperse active swarms mid-duration via `op326 -> CBRFSIN.SPL`.
+- Extends Fire/Frost Shield and insect-swarm dispersal parity to all Fire/Frost Shields, Greater Sun (`SPCL237`),
+  Balor/innate shields (`SPIN644`, `BALSHLD`, `FINBALOR`, `DW#SKRNG`), BG1/SoD `1TARSS` & `BDSALF01`, wild/summoned
+  Fire & Frost Salamanders (`SALGRFIR`, `SALGRICE`, `HGSALF` incl. missing `op232 SPWI418D`, IWD `FSALRING`/`CSALRING`/
+  `SALFIRE`/`SALFROS`), Elemental Princes (`ELEMIMIX`, `ELEMZAAM`, `ELEMCRYO`, `ELEMHYDR`), Avenger Fire Salamander
+  (`SPCL634` / `PLYSALA`), Druid Elemental forms (`SPPR731`/`732`, `DRUFIR`, `DRUEAR`, `FIRERN`, `EARTHRN`, IWD
+  `SPCL112`/`113`/`114` -> `FELEM`/`EELEM`/`WELEM`, `SPIN156`/`157`), and SCS shapeshift/prebuff variants (`DWSW*`,
+  `DWSP*`, `DWWP*`, `DWWI*`, `DW#SH*`), placing shield effects before `op232` so engine self-immunity never
+  suppresses them.
+
 ## v0.8.13 — 2026-11-29
 
 - Ducal Palace Coronation (102, `cbr_ducal_palace_hostility_fix`, also available standalone as
