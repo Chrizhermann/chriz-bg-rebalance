@@ -369,9 +369,9 @@ Allies receive the tide as a bonus while enemies suffer an equal penalty for 5 r
 @9381 = ~Challenge Mode runtime requires EEex. Install EEex before this component.~
 @9382 = ~Challenge Mode runtime installed. Toggle rules at any time in Options -> EEex Options -> Challenge Mode.~
 
-@371 = ~Challenge Mode arrow scarcity: remove Arrows of Detonation and restrict Arrows of Dispelling to 2 in BG1 and 10 in BG2/ToB~
+@371 = ~Challenge Mode arrow scarcity: remove Arrows of Detonation and make Arrows of Dispelling scarce, earned, and limited in shops~
 @9390 = ~Challenge Mode arrow scarcity supports BG:EE, Siege of Dragonspear, BG2:EE or EET.~
-@9391 = ~Challenge Mode arrow scarcity installed: Arrows of Detonation removed from shops/drops and replaced in chests; Arrows of Dispelling capped to curated chests.~
+@9391 = ~Challenge Mode arrow scarcity installed: Arrows of Detonation removed; Arrows of Dispelling limited to small shop stocks, capped dungeon chests, 1-2 archer drops, and rare random loot.~
 
 @225 = ~Wand Rebalance: scroll-like casting times, tiered Summoning/Paralyzation wands, 5d6 Fireball without flat bonus, finite 1-5 charges, no recharging, and scarcity~
 @9225 = ~Wand Rebalance supports BG:EE, Siege of Dragonspear, BG2:EE or EET.~

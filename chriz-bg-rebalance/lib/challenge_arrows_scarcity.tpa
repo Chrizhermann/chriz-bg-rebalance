@@ -1,12 +1,14 @@
 // Component 371: Challenge Mode arrow scarcity (Rules #4 and #9).
-// - Removes AROW07 (Arrows of Dispelling) & AROW06 (Arrows of Detonation) from all stores.
-// - Marks enemy/NPC CRE stacks of AROW07 & AROW06 UNDROPPABLE | UNSTEALABLE (0x0a)
-//   while leaving PCs / joinable companions untouched.
-// - Replaces AROW06 in all ARE containers with AROW08 (Arrow of Fire).
-// - Restricts AROW07 in ARE containers to curated chests:
-//   2 in BG1 (BG0511 / AR0511 Durlag's Tower Warders) and 10 in BG2+ToB
-//   (AR1516 Spellhold: 5, AR3016 Watcher's Keep: 5); replaces all other
-//   placed AROW07 stacks with AROW02 (or AROW11 for overflow in BG2/ToB).
+// - Removes AROW06 (Arrows of Detonation) from all stores, marks enemy CRE AROW06
+//   UNDROPPABLE | UNSTEALABLE (0x0a), replaces ARE AROW06 with AROW08, and converts
+//   RNDMAGIC.2DA AROW06 jackpot entries (HIGH / HIGH_BG1) to AROW07*2 (~3% drop).
+// - Balances AROW07 (Arrows of Dispelling):
+//   - Removes AROW07 from general stores, then adds curated finite store stocks
+//     (HIGHHEDG: 2, STO0703: 4, BDSORCSC: 3, SHOP05: 5, RIBALD: 5, UDDROW25: 4, 25SPELL: 5).
+//   - Enemy archers (EA >= 31) have their first AROW07 stack capped at 2 with
+//     UNSTEALABLE (0x02) so they remain droppable on kill; extra stacks get 0x0a.
+//   - Curated ARE container caps (BG0511: 5, BG0111: 6, BG0304: 4, BD1010: 3,
+//     BD7200: 5, AR1516: 8, AR3016: 8; other areas capped at 5).
 
 DEFINE_ACTION_FUNCTION cbr_install_challenge_arrows_scarcity
 BEGIN
@@ -19,7 +21,7 @@ BEGIN
     OUTER_SPRINT cbr_cas_fire_fallback ~AROW08~
   END
 
-  // 1. Stores: remove AROW07 and AROW06 cleanly and keep trailing table offsets valid.
+  // 1. Stores: remove AROW07 & AROW06 everywhere, then add curated finite AROW07 stock.
   OUTER_SET cbr_cas_sto_count = 0
   COPY_EXISTING_REGEXP GLOB ~^.+\.sto$~ ~override~
     PATCH_IF BUFFER_LENGTH >= 0x9c BEGIN
@@ -55,7 +57,64 @@ BEGIN
     END
   BUT_ONLY
 
-  // 2. Creatures: enemy/neutral archers still shoot their arrows, but cannot drop or be pickpocketed for them.
+  ACTION_DEFINE_ASSOCIATIVE_ARRAY cbr_cas_sto_stock BEGIN
+    HIGHHEDG  => 2
+    STO0703   => 4
+    BDSORCSC  => 3
+    SHOP05    => 5
+    RIBALD    => 5
+    UDDROW25  => 4
+    ~25SPELL~ => 5
+  END
+  ACTION_PHP_EACH cbr_cas_sto_stock AS cb_store => cb_stock BEGIN
+    ACTION_IF FILE_EXISTS_IN_GAME ~%cb_store%.sto~ BEGIN
+      COPY_EXISTING ~%cb_store%.sto~ ~override~
+        PATCH_IF BUFFER_LENGTH >= 0x9c BEGIN
+          READ_ASCII 0 cb_sig (8)
+          PATCH_IF ~%cb_sig%~ STRING_EQUAL ~STORV1.0~ BEGIN
+            READ_LONG 0x34 cb_sale_off
+            READ_LONG 0x38 cb_sale_cnt
+            SET cb_insert = 0 - 1
+            PATCH_IF cb_sale_cnt > 0 AND cb_sale_off >= 0x9c
+              AND cb_sale_off + cb_sale_cnt * 28 <= BUFFER_LENGTH BEGIN
+              SET cb_insert = cb_sale_off + cb_sale_cnt * 28
+            END ELSE PATCH_IF cb_sale_cnt == 0 AND cb_sale_off >= 0x9c
+              AND cb_sale_off <= BUFFER_LENGTH BEGIN
+              SET cb_insert = cb_sale_off
+            END ELSE PATCH_IF cb_sale_cnt == 0 BEGIN
+              SET cb_sale_off = BUFFER_LENGTH
+              WRITE_LONG 0x34 cb_sale_off
+              SET cb_insert = cb_sale_off
+            END
+            PATCH_IF cb_insert >= 0x9c BEGIN
+              INSERT_BYTES cb_insert 28
+              WRITE_ASCII cb_insert ~AROW07~ #8
+              WRITE_SHORT (cb_insert + 0x08) 0
+              WRITE_SHORT (cb_insert + 0x0a) 1
+              WRITE_SHORT (cb_insert + 0x0c) 0
+              WRITE_SHORT (cb_insert + 0x0e) 0
+              WRITE_LONG (cb_insert + 0x10) 1
+              WRITE_LONG (cb_insert + 0x14) cb_stock
+              WRITE_LONG (cb_insert + 0x18) 0
+              WRITE_LONG 0x38 (cb_sale_cnt + 1)
+              PATCH_FOR_EACH cb_field IN 0x2c 0x4c 0x70 BEGIN
+                READ_LONG cb_field cb_off
+                PATCH_IF cb_off >= cb_insert BEGIN
+                  WRITE_LONG cb_field (cb_off + 28)
+                END
+              END
+              SET cbr_cas_sto_count += 1
+            END
+          END
+        END
+      BUT_ONLY
+    END
+  END
+
+  // 2. Creatures (EA >= 31):
+  // - AROW06 stays UNSTEALABLE | UNDROPPABLE (0x0a).
+  // - AROW07 first stack capped at qty <= 2 with UNSTEALABLE (0x02, droppable on kill);
+  //   any extra AROW07 stacks on the same creature get 0x0a.
   OUTER_SET cbr_cas_cre_count = 0
   COPY_EXISTING_REGEXP GLOB ~^.+\.cre$~ ~override~
     PATCH_IF BUFFER_LENGTH >= 0x2d4 BEGIN
@@ -67,16 +126,38 @@ BEGIN
         PATCH_IF cb_items_cnt > 0 AND cb_items_off >= 0x2d4
           AND cb_items_off + cb_items_cnt * 20 <= BUFFER_LENGTH BEGIN
           SET cb_touched = 0
+          SET cb_got_arow07 = 0
           FOR (cb_i = 0; cb_i < cb_items_cnt; ++cb_i) BEGIN
             SET cb_entry = cb_items_off + cb_i * 20
             READ_ASCII cb_entry cb_res (8) NULL
-            PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~AROW07~
-              OR ~%cb_res%~ STRING_EQUAL_CASE ~AROW06~ BEGIN
+            PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~AROW06~ BEGIN
               READ_LONG (cb_entry + 16) cb_flags
               SET cb_new_flags = cb_flags BOR 0x0a // UNSTEALABLE (0x02) | UNDROPPABLE (0x08)
               PATCH_IF cb_new_flags != cb_flags BEGIN
                 WRITE_LONG (cb_entry + 16) cb_new_flags
                 SET cb_touched = 1
+              END
+            END ELSE PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~AROW07~ BEGIN
+              PATCH_IF cb_got_arow07 == 0 BEGIN
+                SET cb_got_arow07 = 1
+                READ_SHORT (cb_entry + 10) cb_qty
+                PATCH_IF cb_qty > 2 BEGIN
+                  WRITE_SHORT (cb_entry + 10) 2
+                  SET cb_touched = 1
+                END
+                READ_LONG (cb_entry + 16) cb_flags
+                SET cb_new_flags = cb_flags BOR 0x02 // UNSTEALABLE (0x02), drops on kill
+                PATCH_IF cb_new_flags != cb_flags BEGIN
+                  WRITE_LONG (cb_entry + 16) cb_new_flags
+                  SET cb_touched = 1
+                END
+              END ELSE BEGIN
+                READ_LONG (cb_entry + 16) cb_flags
+                SET cb_new_flags = cb_flags BOR 0x0a // extra quiver stack undroppable
+                PATCH_IF cb_new_flags != cb_flags BEGIN
+                  WRITE_LONG (cb_entry + 16) cb_new_flags
+                  SET cb_touched = 1
+                END
               END
             END
           END
@@ -86,7 +167,7 @@ BEGIN
     END
   BUT_ONLY
 
-  // 3. Areas: replace AROW06 -> AROW08 and enforce strict AROW07 chest caps.
+  // 3. Areas: replace AROW06 -> AROW08 and enforce curated AROW07 chest caps.
   OUTER_SET cbr_cas_are_count = 0
   COPY_EXISTING_REGEXP GLOB ~^.+\.are$~ ~override~
     PATCH_IF BUFFER_LENGTH >= 0x11c BEGIN
@@ -96,14 +177,32 @@ BEGIN
         READ_LONG 0x78 cb_items_off
         PATCH_IF cb_items_cnt > 0 AND cb_items_off >= 0x11c
           AND cb_items_off + cb_items_cnt * 20 <= BUFFER_LENGTH BEGIN
-          SET cb_cap = 0
-          SPRINT cb_disp_fallback ~AROW02~
+          SET cb_cap = 5
+          SPRINT cb_disp_fallback ~%cbr_cas_bg2_fallback%~
+          PATCH_IF ~%SOURCE_RES%~ STRING_MATCHES_REGEXP ~^[Bb][GgDd].*$~ == 0 BEGIN
+            SPRINT cb_disp_fallback ~AROW02~
+          END
           PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~BG0511~
             OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~AR0511~ BEGIN
-            SET cb_cap = 2
+            SET cb_cap = 5
+            SPRINT cb_disp_fallback ~AROW02~
+          END ELSE PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~BG0111~
+            OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~AR0111~ BEGIN
+            SET cb_cap = 6
+            SPRINT cb_disp_fallback ~AROW02~
+          END ELSE PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~BG0304~
+            OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~AR0304~ BEGIN
+            SET cb_cap = 4
+            SPRINT cb_disp_fallback ~AROW02~
+          END ELSE PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~BD1010~ BEGIN
+            SET cb_cap = 3
+            SPRINT cb_disp_fallback ~AROW02~
+          END ELSE PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~BD7200~ BEGIN
+            SET cb_cap = 5
+            SPRINT cb_disp_fallback ~AROW02~
           END ELSE PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~AR1516~
             OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~AR3016~ BEGIN
-            SET cb_cap = 5
+            SET cb_cap = 8
             SPRINT cb_disp_fallback ~%cbr_cas_bg2_fallback%~
           END
           SET cb_kept = 0
@@ -136,6 +235,15 @@ BEGIN
       END
     END
   BUT_ONLY
+
+  // 4. Random Treasure (RNDMAGIC.2DA): replace leaked AROW06 (HIGH / HIGH_BG1 roll 16, ~3%) with AROW07*2.
+  // Use REPLACE_TEXTUALLY rather than 2DA col helpers because vanilla HIGH rows have 19 tokens instead of 20.
+  ACTION_IF FILE_EXISTS_IN_GAME ~RNDMAGIC.2DA~ BEGIN
+    COPY_EXISTING ~RNDMAGIC.2DA~ ~override~
+      REPLACE_TEXTUALLY CASE_INSENSITIVE ~\([ %TAB%]\)AROW06\([ %TAB%%WNL%]\)~ ~\1AROW07*2\2~
+      REPLACE_TEXTUALLY CASE_INSENSITIVE ~\([ %TAB%]\)AROW06$~ ~\1AROW07*2~
+    BUT_ONLY
+  END
 
   PRINT ~Challenge arrow scarcity patched %cbr_cas_sto_count% stores, %cbr_cas_cre_count% creatures, and %cbr_cas_are_count% areas.~
 END
