@@ -1,7 +1,7 @@
 # BG Rebalance (`chriz-bg-rebalance`)
 
 Gameplay balance adjustments, spell and item fixes, True Time Stop, Round Clock, and
-class/kit revisions for **BG2:EE**, **EET**, **BG:EE/SoD**, and **IWD:EE** (**v0.8.14**).
+class/kit revisions for **BG2:EE**, **EET**, **BG:EE/SoD**, and **IWD:EE** (**v0.8.15**).
 Part of **[Chriz Easy BG](https://bg.chrizfader.org/collection)**.
 
 **[Rules & Balance](https://bg.chrizfader.org/rules)** · **[Chriz Easy BG](https://bg.chrizfader.org/collection)** · **[Latest Release](https://github.com/Chrizhermann/chriz-bg-rebalance/releases/latest)**
@@ -105,6 +105,12 @@ Install either standalone package *or* the matching component in the full instal
 | 210 | SR adjustments | EEex Pierce Magic: halve MR, bounded 10–40 points, for five rounds |
 | 211 | SR adjustments | Spellstrike: 15% arcane/divine spell failure for two rounds |
 | 220 | SR adjustments | Bracers of Blinding Strike: self-only SR Improved Haste |
+| 221 | SR adjustments | Improved Haste gaps closed: Wish options, Ring of Gaxx, and all Improved Haste items use non-doubling haste (+1 APR) without party AoE leaks |
+| 225 | SR adjustments | Wand Rebalance: scroll-like cast times, tiered Summoning/Paralyzation wands, 5d6 Fireball, finite 1–5 charges, no recharging, scarcity |
+| 226 | SR adjustments | Magic Protection rebalance: Minor Globe `POTN33`, 50% MR floor `POTN34`, +5 saves `POTN35`, Phase-1 `SCRL07` removal |
+| 227 | SR adjustments | Protection from Undead (`SCRL09`) 3-stage HD rebalance (`<=6` ignored, `7–10` weakened, `11+` minor ward) & scarcity |
+| 228 | SR adjustments | Slayer & Ascension Ravager rebalance: 60% MR (`FINSLAY4`), raw-HP burn curve, `op321`/`FINB*` fixes, Essence Burnout |
+| 229 | SR adjustments | Grenade potions (`POTN13`/`26`/`27`) & instant blast rings/necklaces (`RING20`/`AMUL01`/`RING33`): speed 2–3, save-for-half, finite charges/scarcity |
 | 301 | Cross-cutting | Emotion, Courage / Emotion, Hope — mutually exclusive beneficial emotions |
 | 302 | Cross-cutting | Flail of the Ages: save vs. breath against Slow; +5 allows Haste |
 | 303 | Cross-cutting | Fire Shield, Salamander & Elemental Transformation immunity to insect swarms |
@@ -115,6 +121,8 @@ Install either standalone package *or* the matching component in the full instal
 | 340 | Cross-cutting | Chris Revisions: Aid, Luck, Bless, Chaotic Commands, Prayer & Recitation |
 | 360 | Cross-cutting | EEex True Time Stop – fair Haste & Slow (2.7.3.0; standalone ZIP available) |
 | 361 | Cross-cutting | EEex Round Clock: credit world-time jumps toward personal cooldowns (standalone ZIP available) |
+| 370 | Cross-cutting | EEex Challenge Mode runtime: live-toggleable EEex tab, trap/Skull Trap/Wish/Time Stop/combat-reform/Balthazar persuasion enforcement & purity tracking |
+| 371 | Cross-cutting | Challenge Mode arrow scarcity: remove Arrows of Detonation (`AROW06`), make Arrows of Dispelling (`AROW07`) scarce and earned |
 | 400–409 | Class & kit | Cleric of Tempus: weapon training (`400`), Holy Power (`401`–`403`), Chaos of Battle (`404`), Divination toll (`405`), specialization APR (`406`/`407`/`409`), descriptions (`408`) |
 | 410 | Class & kit | Druids: axes & short bows; fighter/druids also long bows |
 | 411 | Class & kit | Alaghor of Clangeddin (Yeslick): cleric weapons + axes (Artisan's Kitpack + EEex) |
