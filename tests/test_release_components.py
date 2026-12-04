@@ -196,8 +196,8 @@ class ReleaseComponentsTests(unittest.TestCase):
                 self.assertEqual(source.read_bytes(), bundle.read(name), name)
             setup = bundle.read("setup-chriz-bg-rebalance.tp2").decode("utf-8")
             ids = [int(x) for x in re.findall(r"DESIGNATED\s+(\d+)", setup)]
-            for component in (130, 200, 201, 202, 210, 211, 220, 221, 225, 226, 227, 228,
-                              310, 320, 330, 331, 332, 340, 360, 361, 370, 371):
+            for component in (102, 130, 200, 201, 202, 210, 211, 220, 221, 225, 226, 227, 228,
+                              303, 310, 320, 330, 331, 332, 340, 360, 361, 370, 371):
                 self.assertEqual(1, ids.count(component))
             self.assertNotIn(311, ids)
             self.assertEqual([130, 220, 221, 225, 226, 227, 228, 320, 330, 331, 332, 340, 360, 361, 370, 371], ids[-16:])
