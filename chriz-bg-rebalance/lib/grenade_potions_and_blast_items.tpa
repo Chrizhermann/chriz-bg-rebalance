@@ -1,0 +1,540 @@
+// Component 229: Phase-1 Lazy Balance for Grenade Potions & Instant Blast Rings/Necklaces.
+// - POTN13 (Oil of Fiery Burning): speed 2, 3d6 fire (power 2, Save vs. Breath for half)
+// - POTN26 (Potion of Explosions): speed 2, 4d6 fire (power 3, Save vs. Spell for half)
+// - POTN27 (Potion of Firebreath): speed 2, 3d6 fire/tick (power 2, Save vs. Breath for half)
+// - Stores selling POTN13/26/27: infinite=0; early BG1 (STO4905/STO1115/HIGHHEDG) <= 1,
+//   late BG1 (STO0703/STO3201) <= 2, all others <= 3.
+// - OH3000.ARE: keep first POTN13 (qty <= 1), swap subsequent POTN13 entries to POTN08.
+// - Hostile CREs (EA >= 31): first stack qty <= 1 + UNSTEALABLE (0x02), duplicate stacks 0x0a.
+// - RING20 (The Victor): speed 3, 5 charges, depletion=1, 2d6 magic (power 3, Save vs. Spell half).
+// - AMUL01 & BDAMUL21 (The One Gift Lost): speed 3, 5 charges, depletion=1, 6d6 fire (power 3, Save vs. Spell half).
+// - RING33 & C0AUTT09 (Ring of the Ram): keep 1/day (charges=1, depletion=3), speed 3,
+//   op12 5d6 damage power 3 (Save vs. Breath half), op235 knockback power 3 (Save vs. Breath).
+// - Stores selling RING20/AMUL01/BDAMUL21: infinite=0, stock <= 1, charges clamped <= 5.
+// - Ships CBRWND.lua + M_CBRWND.lua idempotently when M___EEex.lua is present.
+
+INCLUDE ~chriz-bg-rebalance/lib/sr_bracers.tpa~
+
+DEFINE_PATCH_FUNCTION cbrgp_append_fx
+  INT_VAR op = 0
+          tgt = 2
+          pw = 2
+          p1 = 0
+          p2 = 0
+          tim = 1
+          rd = 1
+          dur = 0
+          prob1 = 100
+          prob2 = 0
+          dice_num = 0
+          dice_size = 0
+          save_type = 0
+          save_bonus = 0
+          special = 0
+  STR_VAR buf = ~~
+          res = ~~
+  RET buf
+BEGIN
+  INNER_PATCH_SAVE buf ~%buf%~ BEGIN
+    SET at = BUFFER_LENGTH
+    INSERT_BYTES at 48
+    WRITE_SHORT at op
+    WRITE_BYTE (at + 2) tgt
+    WRITE_BYTE (at + 3) pw
+    WRITE_LONG (at + 4) p1
+    WRITE_LONG (at + 8) p2
+    WRITE_BYTE (at + 12) tim
+    WRITE_BYTE (at + 13) rd
+    WRITE_LONG (at + 14) dur
+    WRITE_BYTE (at + 18) prob1
+    WRITE_BYTE (at + 19) prob2
+    WRITE_ASCIIE (at + 20) ~%res%~ #8
+    WRITE_LONG (at + 28) dice_num
+    WRITE_LONG (at + 32) dice_size
+    WRITE_LONG (at + 36) save_type
+    WRITE_LONG (at + 40) save_bonus
+    WRITE_LONG (at + 44) special
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbrgp_patch_damage_item
+  INT_VAR speed = 2
+          charges = 0
+          depletion = 0
+          set_charges = 0
+          dice_num = 3
+          dice_size = 6
+          dmg_type = 0x80000
+          power = 2
+          save_type = 0x01000002
+  STR_VAR res = ~~
+          desc = ~~
+BEGIN
+  ACTION_IF FILE_EXISTS_IN_GAME ~%res%.ITM~ BEGIN
+    COPY_EXISTING ~%res%.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        SET cb_stride = 56 LPM cbrsb_read
+        PATCH_IF cb_readable BEGIN
+          LPM cbrsb_ensure_ability
+          SPRINT old_fx $cb_effects(~0~)
+          SPRINT new_fx ~~
+          SET saw_dmg = 0
+          INNER_PATCH ~%old_fx%~ BEGIN SET nfx = BUFFER_LENGTH / 48 END
+          FOR (k = 0; k < nfx; ++k) BEGIN
+            INNER_PATCH ~%old_fx%~ BEGIN
+              READ_SHORT (k * 48) fx_op
+              READ_ASCII (k * 48) rec (48)
+            END
+            PATCH_IF fx_op = 12 BEGIN
+              PATCH_IF saw_dmg = 0 BEGIN
+                SET saw_dmg = 1
+                INNER_PATCH_SAVE rec ~%rec%~ BEGIN
+                  WRITE_BYTE 3 power
+                  WRITE_LONG 4 0
+                  WRITE_LONG 8 dmg_type
+                  WRITE_LONG 28 dice_num
+                  WRITE_LONG 32 dice_size
+                  WRITE_LONG 36 save_type
+                  WRITE_LONG 40 0
+                  READ_LONG 44 sp
+                  WRITE_LONG 44 (sp BOR 0x100)
+                END
+                INNER_PATCH_SAVE new_fx ~%new_fx%~ BEGIN
+                  SET p = BUFFER_LENGTH INSERT_BYTES p 48 WRITE_ASCIIE p ~%rec%~ (48)
+                END
+              END
+            END ELSE BEGIN
+              INNER_PATCH_SAVE new_fx ~%new_fx%~ BEGIN
+                SET p = BUFFER_LENGTH INSERT_BYTES p 48 WRITE_ASCIIE p ~%rec%~ (48)
+              END
+            END
+          END
+          PATCH_IF saw_dmg = 0 BEGIN
+            LPF cbrgp_append_fx
+              INT_VAR op = 12 tgt = 2 pw = power p1 = 0 p2 = dmg_type tim = 1 rd = 1 dur = 0
+                      dice_num = dice_num dice_size = dice_size
+                      save_type = save_type save_bonus = 0 special = 0x100
+              STR_VAR buf = EVAL ~%new_fx%~
+              RET new_fx = buf
+            END
+          END
+          SPRINT $cb_effects(~0~) ~%new_fx%~
+          SPRINT cb_raw $cb_headers(~0~)
+          INNER_PATCH_SAVE $cb_headers(~0~) ~%cb_raw%~ BEGIN
+            WRITE_SHORT 18 speed
+            PATCH_IF set_charges BEGIN
+              WRITE_SHORT 34 charges
+              WRITE_SHORT 36 depletion
+            END
+          END
+          LPM cbrsb_write
+        END
+        PATCH_IF NOT (~%desc%~ STRING_EQUAL ~~) AND ~%EE_LANGUAGE%~ STRING_EQUAL_CASE ~en_us~ BEGIN
+          SAY IDENTIFIED_DESC ~%desc%~
+        END
+      END
+    BUT_ONLY
+  END ELSE BEGIN
+    PRINT ~CBR 229: %res%.ITM is absent; continuing.~
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbrgp_patch_ram_ring
+  STR_VAR res = ~~
+          desc = ~~
+BEGIN
+  ACTION_IF FILE_EXISTS_IN_GAME ~%res%.ITM~ BEGIN
+    COPY_EXISTING ~%res%.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        SET cb_stride = 56 LPM cbrsb_read
+        PATCH_IF cb_readable BEGIN
+          LPM cbrsb_ensure_ability
+          SPRINT old_fx $cb_effects(~0~)
+          SPRINT new_fx ~~
+          SET saw_dmg = 0
+          SET saw_kb = 0
+          INNER_PATCH ~%old_fx%~ BEGIN SET nfx = BUFFER_LENGTH / 48 END
+          FOR (k = 0; k < nfx; ++k) BEGIN
+            INNER_PATCH ~%old_fx%~ BEGIN
+              READ_SHORT (k * 48) fx_op
+              READ_ASCII (k * 48) rec (48)
+            END
+            PATCH_IF fx_op = 12 BEGIN
+              PATCH_IF saw_dmg = 0 BEGIN
+                SET saw_dmg = 1
+                INNER_PATCH_SAVE rec ~%rec%~ BEGIN
+                  WRITE_BYTE 3 3
+                  WRITE_LONG 4 0
+                  WRITE_LONG 28 5
+                  WRITE_LONG 32 6
+                  WRITE_LONG 36 0x01000002
+                  WRITE_LONG 40 0
+                  READ_LONG 44 sp
+                  WRITE_LONG 44 (sp BOR 0x100)
+                END
+                INNER_PATCH_SAVE new_fx ~%new_fx%~ BEGIN
+                  SET p = BUFFER_LENGTH INSERT_BYTES p 48 WRITE_ASCIIE p ~%rec%~ (48)
+                END
+              END
+            END ELSE PATCH_IF fx_op = 235 BEGIN
+              PATCH_IF saw_kb = 0 BEGIN
+                SET saw_kb = 1
+                INNER_PATCH_SAVE rec ~%rec%~ BEGIN
+                  WRITE_BYTE 3 3
+                  WRITE_LONG 36 0x00000002
+                  WRITE_LONG 40 0
+                END
+                INNER_PATCH_SAVE new_fx ~%new_fx%~ BEGIN
+                  SET p = BUFFER_LENGTH INSERT_BYTES p 48 WRITE_ASCIIE p ~%rec%~ (48)
+                END
+              END
+            END ELSE BEGIN
+              INNER_PATCH_SAVE new_fx ~%new_fx%~ BEGIN
+                SET p = BUFFER_LENGTH INSERT_BYTES p 48 WRITE_ASCIIE p ~%rec%~ (48)
+              END
+            END
+          END
+          PATCH_IF saw_dmg = 0 BEGIN
+            LPF cbrgp_append_fx
+              INT_VAR op = 12 tgt = 2 pw = 3 p1 = 0 p2 = 0x400000 tim = 1 rd = 0 dur = 0
+                      dice_num = 5 dice_size = 6 save_type = 0x01000002 save_bonus = 0 special = 0x100
+              STR_VAR buf = EVAL ~%new_fx%~
+              RET new_fx = buf
+            END
+          END
+          PATCH_IF saw_kb = 0 BEGIN
+            LPF cbrgp_append_fx
+              INT_VAR op = 235 tgt = 2 pw = 3 p1 = 30 p2 = 2 tim = 0 rd = 1 dur = 1
+                      save_type = 0x00000002 save_bonus = 0 special = 0
+              STR_VAR buf = EVAL ~%new_fx%~
+              RET new_fx = buf
+            END
+          END
+          SPRINT $cb_effects(~0~) ~%new_fx%~
+          SPRINT cb_raw $cb_headers(~0~)
+          INNER_PATCH_SAVE $cb_headers(~0~) ~%cb_raw%~ BEGIN
+            WRITE_SHORT 18 3
+            WRITE_SHORT 34 1
+            WRITE_SHORT 36 3
+          END
+          LPM cbrsb_write
+        END
+        PATCH_IF NOT (~%desc%~ STRING_EQUAL ~~) AND ~%EE_LANGUAGE%~ STRING_EQUAL_CASE ~en_us~ BEGIN
+          SAY IDENTIFIED_DESC ~%desc%~
+        END
+      END
+    BUT_ONLY
+  END ELSE BEGIN
+    PRINT ~CBR 229: %res%.ITM is absent; continuing.~
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbr_install_grenade_potions_and_blast_items
+BEGIN
+  // 1. Grenade Potions: speed 2, lowered fire dice, power, and EE BIT24 save-for-half.
+  LAF cbrgp_patch_damage_item
+    INT_VAR speed = 2 set_charges = 0 dice_num = 3 dice_size = 6 dmg_type = 0x80000 power = 2 save_type = 0x01000002
+    STR_VAR res = ~POTN13~
+            desc = ~Once exposed to air, this oil will immediately burst into flame, inflicting 3d6 points of fire damage (Save vs. Breath for half) to all within the immediate area around the potion. It can be hurled up to around 40 ft., at which point it hits the ground and immediately explodes into a ball of fire.
+
+STATISTICS:
+
+Damage: 3d6 fire (Save vs. Breath for half)
+Casting Time: 2
+Range: 40 ft.
+
+Weight: 1~
+  END
+
+  LAF cbrgp_patch_damage_item
+    INT_VAR speed = 2 set_charges = 0 dice_num = 4 dice_size = 6 dmg_type = 0x80000 power = 3 save_type = 0x01000001
+    STR_VAR res = ~POTN26~
+            desc = ~This potion is a vial of pain, as it will explode into a burning ball of fire upon impact. Keep it in a safe place lest ye meet an untimely end.
+
+STATISTICS:
+
+Damage: 4d6 fire (Save vs. Spell for half)
+Casting Time: 2
+Area of Effect: 15-ft. radius
+
+Weight: 1~
+  END
+
+  LAF cbrgp_patch_damage_item
+    INT_VAR speed = 2 set_charges = 0 dice_num = 3 dice_size = 6 dmg_type = 0x80000 power = 2 save_type = 0x01000002
+    STR_VAR res = ~POTN27~
+            desc = ~The potion of firebreath magically transforms the throat so that it is capable of a giant jet of fire spewing forth in an arc. The user does not drink this potion, but instead directs its flame at an enemy, scorching all in its path twice for 3d6 fire damage per wave (6d6 total, Save vs. Breath for half).
+
+STATISTICS:
+
+Damage: 3d6 fire per wave (6d6 total; Save vs. Breath for half)
+Casting Time: 2
+
+Weight: 1~
+  END
+
+  // 2. Instant Blast Rings & Necklaces.
+  LAF cbrgp_patch_damage_item
+    INT_VAR speed = 3 set_charges = 1 charges = 5 depletion = 1 dice_num = 2 dice_size = 6 dmg_type = 0x400000 power = 3 save_type = 0x01000001
+    STR_VAR res = ~RING20~
+            desc = ~Ring of Energy: The Victor
+Crafted by drow mages of the Underdark, this weapon was used in an arranged battle between two rival houses. Each combatant was allowed to use a single magic item to aid his efforts. This ring was the weapon used by the victor of the contest, though he never laid hands on it. It was worn by his sibling and fired from the crowd, striking his opponent squarely in the back. Everyone witnessing agreed it was a brilliant interpretation of the rules.
+
+STATISTICS:
+
+Charge abilities:
+– Damage: 2d6 magic (Save vs. Spell for half)
+  Charges: 5 (vanishes when empty, cannot be recharged)
+  Casting Time: 3
+  Range: 100 ft.
+  Area of Effect: 2-ft. by 100-ft. jet
+
+Weight: 0~
+  END
+
+  OUTER_SPRINT cbrgp_amul01_desc ~Necklace of Missiles: The One Gift Lost
+The naming of this necklace originates from its only owner, Ikaida Mourneve, who quested to regain his kidnapped daughter. Not many would help the determined father, but a kind and generous mage bestowed this item on him to aid his cause. Alas, the necklace was lost when Ikaida dropped it into the Immerflow River while fending off bandits upon a suspension bridge. Fortunately, it is rumored that the item was not needed to reunite the family once again.
+
+STATISTICS:
+
+Charge abilities:
+– Missile Blast
+  Damage: 6d6 fire (Save vs. Spell for half)
+  Charges: 5 (vanishes when empty, cannot be recharged)
+  Casting Time: 3
+  Range: 50 ft.
+  Area of Effect: 15-ft. radius
+
+Weight: 1~
+
+  LAF cbrgp_patch_damage_item
+    INT_VAR speed = 3 set_charges = 1 charges = 5 depletion = 1 dice_num = 6 dice_size = 6 dmg_type = 0x80000 power = 3 save_type = 0x01000001
+    STR_VAR res = ~AMUL01~ desc = EVAL ~%cbrgp_amul01_desc%~
+  END
+
+  LAF cbrgp_patch_damage_item
+    INT_VAR speed = 3 set_charges = 1 charges = 5 depletion = 1 dice_num = 6 dice_size = 6 dmg_type = 0x80000 power = 3 save_type = 0x01000001
+    STR_VAR res = ~BDAMUL21~ desc = EVAL ~%cbrgp_amul01_desc%~
+  END
+
+  LAF cbrgp_patch_ram_ring
+    STR_VAR res = ~RING33~
+            desc = ~Also known as the Breaker of Castles, with one word, this ring can unleash fantastic and deadly powers. When it is triggered, a barely discernible, ram-like shape billows forth from the ring. This force can potentially knock opponents off of walls, destroy castle gates, or crush enemies, but it is damaging as well in its own right.
+
+STATISTICS:
+
+Charge abilities:
+– Ram once per day
+  Damage: 5d6 magic (Save vs. Breath for half)
+  Special: Pushes target away from user (Save vs. Breath negates)
+  Casting Time: 3
+  Range: 60 ft.
+  Area of Effect: 1 creature
+
+Weight: 0~
+  END
+
+  LAF cbrgp_patch_ram_ring
+    STR_VAR res = ~C0AUTT09~
+            desc = ~Also known as the Breaker of Castles, with one word, this ring can unleash fantastic and deadly powers. When it is triggered, a barely discernible, ram-like shape billows forth from the ring. This force can potentially knock opponents off of walls, destroy castle gates, or crush enemies, but it is damaging as well in its own right.
+
+Aura has enhanced the ring's destructive potential greatly. When worn, the ring now bestows great protection against the effects of impact, while causing the wearer's blows to strike more heavily.
+
+STATISTICS:
+
+Charge abilities:
+– Ram once per day
+  Damage: 5d6 magic (Save vs. Breath for half)
+  Special: Pushes target away from user (Save vs. Breath negates)
+  Casting Time: 3
+  Range: 60 ft.
+  Area of Effect: 1 creature
+
+Combat abilities:
+– Each melee attack has a 10% chance of dealing 5d6 crushing damage and knocking the target down briefly
+
+Equipped abilities:
+– Crushing Resistance: +25%
+– All crushing damage inflicted by the wearer is increased by 25%
+– Wearer cannot be displaced, staggered or stunned by any means
+
+Weight: 0~
+  END
+
+  // 3. Stores: clear infinite flag and enforce tiered stock caps.
+  COPY_EXISTING_REGEXP GLOB ~^.+\.sto$~ ~override~
+    PATCH_IF BUFFER_LENGTH >= 0x9c BEGIN
+      READ_ASCII 0 cb_sig (8)
+      PATCH_IF ~%cb_sig%~ STRING_EQUAL ~STORV1.0~ BEGIN
+        READ_LONG 0x34 cb_sale_off
+        READ_LONG 0x38 cb_sale_cnt
+        PATCH_IF cb_sale_cnt > 0 AND cb_sale_off >= 0x9c
+          AND cb_sale_off + cb_sale_cnt * 28 <= BUFFER_LENGTH BEGIN
+          SET cb_potn_cap = 3
+          PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~STO4905~
+            OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~STO1115~
+            OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~HIGHHEDG~ BEGIN
+            SET cb_potn_cap = 1
+          END ELSE PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~STO0703~
+            OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~STO3201~ BEGIN
+            SET cb_potn_cap = 2
+          END
+          FOR (cb_i = 0; cb_i < cb_sale_cnt; ++cb_i) BEGIN
+            SET cb_entry = cb_sale_off + cb_i * 28
+            READ_ASCII cb_entry cb_res (8) NULL
+            PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~POTN13~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~POTN26~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~POTN27~ BEGIN
+              READ_LONG (cb_entry + 0x14) cb_stk
+              READ_LONG (cb_entry + 0x18) cb_inf
+              PATCH_IF cb_stk > cb_potn_cap OR (cb_inf != 0 AND cb_stk <= 0) BEGIN
+                WRITE_LONG (cb_entry + 0x14) cb_potn_cap
+              END
+              PATCH_IF cb_inf != 0 BEGIN
+                WRITE_LONG (cb_entry + 0x18) 0
+              END
+            END ELSE PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~RING20~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~AMUL01~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~BDAMUL21~ BEGIN
+              READ_SHORT (cb_entry + 0x0a) cb_c1
+              PATCH_IF cb_c1 = 0 OR cb_c1 > 5 BEGIN
+                WRITE_SHORT (cb_entry + 0x0a) 5
+              END
+              READ_LONG (cb_entry + 0x14) cb_stk
+              READ_LONG (cb_entry + 0x18) cb_inf
+              PATCH_IF cb_stk > 1 OR (cb_inf != 0 AND cb_stk <= 0) BEGIN
+                WRITE_LONG (cb_entry + 0x14) 1
+              END
+              PATCH_IF cb_inf != 0 BEGIN
+                WRITE_LONG (cb_entry + 0x18) 0
+              END
+            END
+          END
+        END
+      END
+    END
+  BUT_ONLY
+
+  // 4. Areas: OH3000 keeps first POTN13 (qty <= 1) and swaps subsequent POTN13 entries to POTN08;
+  //    clamp any container RING20/AMUL01/BDAMUL21 charges to <= 5.
+  ACTION_IF FILE_EXISTS_IN_GAME ~OH3000.ARE~ BEGIN
+    COPY_EXISTING ~OH3000.ARE~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x11c BEGIN
+        READ_ASCII 0 cb_sig (8)
+        PATCH_IF ~%cb_sig%~ STRING_EQUAL ~AREAV1.0~ BEGIN
+          READ_SHORT 0x76 cb_items_cnt
+          READ_LONG 0x78 cb_items_off
+          PATCH_IF cb_items_cnt > 0 AND cb_items_off >= 0x11c
+            AND cb_items_off + cb_items_cnt * 20 <= BUFFER_LENGTH BEGIN
+            SET cb_seen_potn13 = 0
+            FOR (cb_i = 0; cb_i < cb_items_cnt; ++cb_i) BEGIN
+              SET cb_entry = cb_items_off + cb_i * 20
+              READ_ASCII cb_entry cb_res (8) NULL
+              PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~POTN13~ BEGIN
+                PATCH_IF cb_seen_potn13 == 0 BEGIN
+                  SET cb_seen_potn13 = 1
+                  READ_SHORT (cb_entry + 10) cb_qty
+                  PATCH_IF cb_qty > 1 BEGIN
+                    WRITE_SHORT (cb_entry + 10) 1
+                  END
+                END ELSE BEGIN
+                  WRITE_ASCII cb_entry ~POTN08~ #8
+                END
+              END
+            END
+          END
+        END
+      END
+    BUT_ONLY
+  END
+
+  COPY_EXISTING_REGEXP GLOB ~^.+\.are$~ ~override~
+    PATCH_IF BUFFER_LENGTH >= 0x11c BEGIN
+      READ_ASCII 0 cb_sig (8)
+      PATCH_IF ~%cb_sig%~ STRING_EQUAL ~AREAV1.0~ BEGIN
+        READ_SHORT 0x76 cb_items_cnt
+        READ_LONG 0x78 cb_items_off
+        PATCH_IF cb_items_cnt > 0 AND cb_items_off >= 0x11c
+          AND cb_items_off + cb_items_cnt * 20 <= BUFFER_LENGTH BEGIN
+          FOR (cb_i = 0; cb_i < cb_items_cnt; ++cb_i) BEGIN
+            SET cb_entry = cb_items_off + cb_i * 20
+            READ_ASCII cb_entry cb_res (8) NULL
+            PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~RING20~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~AMUL01~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~BDAMUL21~ BEGIN
+              READ_SHORT (cb_entry + 10) cb_c1
+              PATCH_IF cb_c1 > 5 BEGIN
+                WRITE_SHORT (cb_entry + 10) 5
+              END
+            END
+          END
+        END
+      END
+    END
+  BUT_ONLY
+
+  // 5. Hostile Creatures (EA >= 31): first stack of POTN13/26/27 capped <= 1 + UNSTEALABLE (0x02),
+  //    duplicate stacks marked UNSTEALABLE | UNDROPPABLE (0x0a); clamp blast item charges <= 5.
+  COPY_EXISTING_REGEXP GLOB ~^.+\.cre$~ ~override~
+    PATCH_IF BUFFER_LENGTH >= 0x2d4 BEGIN
+      READ_ASCII 0 cb_sig (8)
+      READ_BYTE 0x270 cb_ea
+      PATCH_IF ~%cb_sig%~ STRING_EQUAL ~CRE V1.0~ AND cb_ea >= 31 BEGIN
+        READ_LONG 0x2bc cb_items_off
+        READ_LONG 0x2c0 cb_items_cnt
+        PATCH_IF cb_items_cnt > 0 AND cb_items_off >= 0x2d4
+          AND cb_items_off + cb_items_cnt * 20 <= BUFFER_LENGTH BEGIN
+          SET cb_seen_13 = 0
+          SET cb_seen_26 = 0
+          SET cb_seen_27 = 0
+          FOR (cb_i = 0; cb_i < cb_items_cnt; ++cb_i) BEGIN
+            SET cb_entry = cb_items_off + cb_i * 20
+            READ_ASCII cb_entry cb_res (8) NULL
+            SET cb_is_gren = 0
+            SET cb_dup = 0
+            PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~POTN13~ BEGIN
+              SET cb_is_gren = 1
+              SET cb_dup = cb_seen_13
+              SET cb_seen_13 = 1
+            END ELSE PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~POTN26~ BEGIN
+              SET cb_is_gren = 1
+              SET cb_dup = cb_seen_26
+              SET cb_seen_26 = 1
+            END ELSE PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~POTN27~ BEGIN
+              SET cb_is_gren = 1
+              SET cb_dup = cb_seen_27
+              SET cb_seen_27 = 1
+            END
+            PATCH_IF cb_is_gren BEGIN
+              PATCH_IF cb_dup == 0 BEGIN
+                READ_SHORT (cb_entry + 10) cb_qty
+                PATCH_IF cb_qty > 1 BEGIN
+                  WRITE_SHORT (cb_entry + 10) 1
+                END
+                READ_LONG (cb_entry + 16) cb_flags
+                WRITE_LONG (cb_entry + 16) (cb_flags BOR 0x02)
+              END ELSE BEGIN
+                READ_LONG (cb_entry + 16) cb_flags
+                WRITE_LONG (cb_entry + 16) (cb_flags BOR 0x0a)
+              END
+            END ELSE PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~RING20~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~AMUL01~
+              OR ~%cb_res%~ STRING_EQUAL_CASE ~BDAMUL21~ BEGIN
+              READ_SHORT (cb_entry + 10) cb_c1
+              PATCH_IF cb_c1 > 5 BEGIN
+                WRITE_SHORT (cb_entry + 10) 5
+              END
+            END
+          END
+        END
+      END
+    END
+  BUT_ONLY
+
+  // 6. Install EEex store anti-recharge guard idempotently alongside Component 225.
+  ACTION_IF FILE_EXISTS_IN_GAME ~M___EEex.lua~ BEGIN
+    COPY ~chriz-bg-rebalance/lua/CBRWND.lua~   ~override/CBRWND.lua~
+         ~chriz-bg-rebalance/lua/M_CBRWND.lua~ ~override/M_CBRWND.lua~
+    PRINT @9226
+  END
+END

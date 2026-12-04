@@ -1,6 +1,6 @@
--- Chriz Easy BG: Store Anti-Recharge Guard for Rebalanced Wands (Component 225).
--- Allows selling wands for gold, prevents buying a wand back recharged from a store
--- where the party previously sold that wand type.
+-- Chriz Easy BG: Store Anti-Recharge Guard for Rebalanced Wands & Blast Items (Components 225 / 229).
+-- Allows selling wands and finite blast items for gold, and prevents buying them back recharged
+-- from a store where the party previously sold that item type.
 
 CBRWND = CBRWND or {}
 CBRWND.core = true
@@ -14,6 +14,7 @@ CBRWND.COMBAT_WANDS = {
     BDWAND01 = true, OHDWAND1 = true, OHNWAND1 = true,
     ["RR#WND01"] = true, TTWAND = true, MISC7N = true,
     IRENBRCH = true, IRENPRCE = true,
+    RING20 = true, AMUL01 = true, BDAMUL21 = true,
 }
 
 local function _norm(s)
@@ -143,7 +144,7 @@ function CBRWND.WrapStoreUI()
             ss.OnBuyItemButtonClick = function(self, ...)
                 if CBRWND.HasBlockedRebuySelected() then
                     if type(_G.Infinity_DisplayString) == "function" then
-                        pcall(_G.Infinity_DisplayString, "[Wand Rebalance] Merchants cannot recharge sold wands.")
+                        pcall(_G.Infinity_DisplayString, "[Wand Rebalance] Merchants cannot recharge sold wands or finite blast items.")
                     end
                     return
                 end

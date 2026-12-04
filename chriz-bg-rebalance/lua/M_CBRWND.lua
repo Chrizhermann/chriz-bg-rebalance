@@ -1,4 +1,4 @@
--- Chriz Easy BG: Wand Anti-Recharge EEex bootstrap (Component 225).
+-- Chriz Easy BG: Wand & Blast Item Anti-Recharge EEex bootstrap (Components 225 / 229).
 CBRWND = CBRWND or {}
 if CBRWND.queued then return end
 CBRWND.queued = true

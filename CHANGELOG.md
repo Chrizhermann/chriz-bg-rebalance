@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.8.15 (Draft)
+
+- Challenge Mode Wave 1 (`370`, `371`, `221`, `225`, `226`, `227`, `228`, `229`):
+  - Grenade potions & instant blast rings/necklaces (`229`, `cbr_grenade_potions_and_blast_items`):
+    - Sets Speed Factor 2 on `POTN13` (*Oil of Fiery Burning*, 3d6 fire, power 2, Save vs. Breath for half), `POTN26` (*Potion of Explosions*, 4d6 fire, power 3, Save vs. Spell for half), and `POTN27` (*Potion of Firebreath*, 3d6 fire per Scorcher tick / 6d6 total, power 2, Save vs. Breath for half).
+    - Removes infinite store stock on `POTN13`/`26`/`27` and caps shop supply (`<= 1` early BG1 `STO4905`/`STO1115`/`HIGHHEDG`, `<= 2` late BG1 `STO0703`/`STO3201`, `<= 3` elsewhere incl. SoD); keeps one `POTN13` (`qty <= 1`) in `OH3000.ARE` and swaps extra entries to `POTN08`; caps hostile CRE first stacks (`<= 1`, `UNSTEALABLE` `0x02`) and marks duplicates `0x0a`.
+    - Sets Speed Factor 3, `charges = 5`, `depletion = 1`, `power = 3`, and explicit save-for-half on `RING20` (*The Victor*, 2d6 magic, Save vs. Spell) and `AMUL01`/`BDAMUL21` (*The One Gift Lost*, 6d6 fire, Save vs. Spell); sets Speed Factor 3, `power = 3`, Save vs. Breath for half on `op12` (5d6), and Save vs. Breath on `op235` knockback for `RING33` / `C0AUTT09` (*Ring of the Ram*, keeping 1/day); caps shop stock (`<= 1`, `inf = 0`) and extends `CBRWND.lua` store anti-recharge protection to `RING20`/`AMUL01`/`BDAMUL21`.
+  - Challenge Mode runtime (`370`), arrow scarcity (`371`), Improved Haste gaps (`221`), Wand Rebalance (`225`), Magic Protection potions/scroll (`226`), Protection from Undead (`227`), and Slayer/Ravager rebalance (`228`).
+
 ## v0.8.14 — 2026-11-30
 
 - Fire Shield, Salamander & Elemental Transformation insect immunity (`303`, `cbr_fireshield_insect_immunity`):
