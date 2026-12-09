@@ -115,6 +115,12 @@ local function _makeState()
         lastMsgTick = {},           -- msgKey -> tick
         lastTickChecked = nil,
         timeStopWasLive = false,
+        cachedCombatTick = nil,
+        cachedCombatVal = nil,
+        lastArenaApi = nil,
+        lastArenaEnabled = nil,
+        lastSyncedSaveKey = nil,
+        lastSyncedSaveTick = nil,
     }
 end
 
@@ -185,9 +191,18 @@ end
 function CBRCHM._syncArena()
     local api = _G._bgseArenaApi
     if api then
-        pcall(function()
-            api:setEnabled(CBRCHM.IsRuleActive("SyncArenaLocks"))
+        local st = CBRCHM._state
+        local want = CBRCHM.IsRuleActive("SyncArenaLocks")
+        if st.lastArenaApi == api and st.lastArenaEnabled == want then
+            return
+        end
+        local ok = pcall(function()
+            api:setEnabled(want)
         end)
+        if ok then
+            st.lastArenaApi = api
+            st.lastArenaEnabled = want
+        end
     end
 end
 
@@ -215,14 +230,35 @@ function CBRCHM._isSaveActive()
     return ok and p0 ~= nil
 end
 
-function CBRCHM._syncSaveGlobals()
-    if not CBRCHM._isSaveActive() then return end
-    pcall(function()
-        _setGlobalInt("CEBG_CHALLENGE_ACTIVE", CBRCHM.IsActive() and 1 or 0)
-        _setGlobalInt("CBR_CHM_NO_BALTH_ALLY", CBRCHM.IsRuleActive("BlockBalthazarBargain") and 1 or 0)
+function CBRCHM._syncSaveGlobals(force)
+    if not (_G.EEex_GameState_GetGlobalInt or _G.EEex_GameState_GetGlobal)
+        or not (_G.EEex_GameState_SetGlobalInt or _G.EEex_GameState_SetGlobal)
+        or type(_G.EEex_Sprite_GetInPortrait) ~= "function" then
+        return
+    end
+    local okP0, p0 = pcall(_G.EEex_Sprite_GetInPortrait, 0)
+    if not okP0 or p0 == nil then return end
+
+    local st = CBRCHM._state
+    local okId, p0Id = pcall(function() return p0.m_id end)
+    local active = CBRCHM.IsActive() and 1 or 0
+    local noBalth = CBRCHM.IsRuleActive("BlockBalthazarBargain") and 1 or 0
+    local pureElig = CBRCHM.IsPurityEligible() and 1 or 0
+    local saveKey = string.format("%s:%d:%d:%d", tostring(okId and p0Id or 0), active, noBalth, pureElig)
+    local now = CBRCHM._getWorldTick()
+    if not force and st.lastSyncedSaveKey == saveKey then
+        if now == nil or st.lastSyncedSaveTick == nil
+            or ((now - st.lastSyncedSaveTick) >= 0 and (now - st.lastSyncedSaveTick) < 75) then
+            return
+        end
+    end
+
+    local okSync = pcall(function()
+        _setGlobalInt("CEBG_CHALLENGE_ACTIVE", active)
+        _setGlobalInt("CBR_CHM_NO_BALTH_ALLY", noBalth)
         local tainted = _getGlobalInt("CEBG_CHALLENGE_TAINTED") or 0
         local pure = _getGlobalInt("CEBG_CHALLENGE_PURE") or 0
-        if CBRCHM.IsPurityEligible() then
+        if pureElig == 1 then
             if tainted ~= 0 then
                 if pure ~= 0 then _setGlobalInt("CEBG_CHALLENGE_PURE", 0) end
             elseif pure == 0 then
@@ -233,6 +269,10 @@ function CBRCHM._syncSaveGlobals()
             if tainted == 0 then _setGlobalInt("CEBG_CHALLENGE_TAINTED", 1) end
         end
     end)
+    if okSync then
+        st.lastSyncedSaveKey = saveKey
+        st.lastSyncedSaveTick = now
+    end
 end
 
 function CBRCHM.SetOption(key, val)
@@ -240,12 +280,17 @@ function CBRCHM.SetOption(key, val)
     local cfg = CBRCHM._loadConfig()
     local clean = _asFlag(val, CBRCHM.OPTION_DEFAULTS[key])
     cfg[key] = clean
-    CBRCHM._state.lastTickChecked = nil
+    local st = CBRCHM._state
+    st.lastTickChecked = nil
+    st.cachedCombatTick = nil
+    st.cachedCombatVal = nil
+    st.lastArenaApi = nil
+    st.lastSyncedSaveKey = nil
     if type(_G.Infinity_SetINIValue) == "function" then
         pcall(_G.Infinity_SetINIValue, "Challenge Mode", key, clean)
     end
     CBRCHM._syncArena()
-    CBRCHM._syncSaveGlobals()
+    CBRCHM._syncSaveGlobals(true)
 end
 
 local function _spriteId(sprite)
@@ -327,7 +372,19 @@ local function _isSpriteAlive(sprite)
     return (stateBits % 4096) < 64
 end
 
-function CBRCHM._isInCombat()
+local function _getParsedEnemyType()
+    if CBRCHM._parsedEnemyType == nil then
+        if type(_G.EEex_Object_ParseString) == "function" then
+            local ok, obj = pcall(_G.EEex_Object_ParseString, "[ENEMY]")
+            CBRCHM._parsedEnemyType = (ok and obj ~= nil) and obj or false
+        else
+            CBRCHM._parsedEnemyType = false
+        end
+    end
+    return CBRCHM._parsedEnemyType
+end
+
+function CBRCHM._isInCombat(now)
     if type(CBRCHM._inCombatOverride) == "boolean" then
         return CBRCHM._inCombatOverride
     end
@@ -337,18 +394,42 @@ function CBRCHM._isInCombat()
     if okCtr and type(ctr) == "number" and ctr > 0 then
         return true
     end
+    local st = CBRCHM._state
+    now = now or CBRCHM._getWorldTick()
+    if now ~= nil and st.cachedCombatTick == now and st.cachedCombatVal ~= nil then
+        return st.cachedCombatVal
+    end
+    local inCombat = false
     if type(_G.EEex_Sprite_GetInPortrait) == "function" then
+        local parsedEnemy = _getParsedEnemyType()
         for i = 0, 5 do
             local ok, p = pcall(_G.EEex_Sprite_GetInPortrait, i)
             if ok and p and _isSpriteAlive(p) then
-                local okCnt, cnt = pcall(function() return p:countAllOfTypeStringInRange("[ENEMY]", 400) end)
+                local okArea, areaCtr = pcall(function()
+                    return p.m_pArea and p.m_pArea.m_combatCounter
+                end)
+                if okArea and type(areaCtr) == "number" and areaCtr > 0 then
+                    inCombat = true
+                    break
+                end
+                local okCnt, cnt
+                if parsedEnemy and p.countAllOfTypeInRange ~= nil then
+                    okCnt, cnt = pcall(function() return p:countAllOfTypeInRange(parsedEnemy, 400) end)
+                else
+                    okCnt, cnt = pcall(function() return p:countAllOfTypeStringInRange("[ENEMY]", 400) end)
+                end
                 if okCnt and type(cnt) == "number" and cnt > 0 then
-                    return true
+                    inCombat = true
+                    break
                 end
             end
         end
     end
-    return false
+    if now ~= nil then
+        st.cachedCombatTick = now
+        st.cachedCombatVal = inCombat
+    end
+    return inCombat
 end
 
 local function _decodeSpellId(specId)
@@ -466,8 +547,8 @@ function CBRCHM._cancelAction(sprite, reasonKey, msg)
     CBRCHM._notify(reasonKey, msg)
 end
 
-function CBRCHM._pruneSkullTraps(now)
-    local inCombat = CBRCHM._isInCombat()
+function CBRCHM._pruneSkullTraps(now, inCombat)
+    if inCombat == nil then inCombat = CBRCHM._isInCombat(now) end
     local kept = {}
     for _, tr in ipairs(CBRCHM._state.skullTraps) do
         if inCombat then
@@ -486,9 +567,10 @@ function CBRCHM._pruneSkullTraps(now)
     return inCombat
 end
 
-function CBRCHM._expireAreaSkullTraps(now)
+function CBRCHM._expireAreaSkullTraps(now, inCombat)
     -- Clean expired OOC Skull Trap projectiles on current area if engine exposes them.
-    if CBRCHM._isInCombat() then return end
+    if inCombat == nil then inCombat = CBRCHM._isInCombat(now) end
+    if inCombat then return end
     pcall(function()
         local p0 = _G.EEex_Sprite_GetInPortrait and _G.EEex_Sprite_GetInPortrait(0)
         local area = p0 and p0.m_pArea
@@ -567,6 +649,8 @@ local function _enforceMemorizationCap(sprite, spellRes, maxAllowed)
     end
     local ok, list = pcall(function() return lists:getReference(8) end) -- level 9 is index 8
     if not ok or not list then return end
+    local okCnt, nCnt = pcall(function() return list.m_nCount end)
+    if okCnt and type(nCnt) == "number" and nCnt == 0 then return end
     local availSeen = 0
     _G.EEex_Utility_IterateCPtrList(list, function(entry)
         local okR, id = pcall(function() return entry.m_spellId:get() end)
@@ -634,7 +718,7 @@ function CBRCHM.OnActionStarted(sprite, action)
     local ownerKey = CBRCHM._resolveOwnerKey(sprite)
 
     -- Refresh combat window
-    local inCombat = CBRCHM._isInCombat()
+    local inCombat = CBRCHM._isInCombat(now)
     if inCombat then
         st.outOfCombatSince = nil
     elseif st.outOfCombatSince == nil then
@@ -653,7 +737,7 @@ function CBRCHM.OnActionStarted(sprite, action)
                 return
             end
             if CBRCHM.IsRuleActive("BlockTraps") and CBRCHM.SKULL_TRAP_SCROLLS[itmRes] then
-                CBRCHM._pruneSkullTraps(now)
+                CBRCHM._pruneSkullTraps(now, inCombat)
                 local limit = inCombat and CBRCHM.SKULL_TRAP_COMBAT_LIMIT or CBRCHM.SKULL_TRAP_OOC_LIMIT
                 if #st.skullTraps >= limit then
                     CBRCHM._cancelAction(sprite, "skull", inCombat
@@ -708,7 +792,7 @@ function CBRCHM.OnActionStarted(sprite, action)
                 return
             end
             if CBRCHM.SKULL_TRAP_SPELLS[spellRes] then
-                CBRCHM._pruneSkullTraps(now)
+                CBRCHM._pruneSkullTraps(now, inCombat)
                 local limit = inCombat and CBRCHM.SKULL_TRAP_COMBAT_LIMIT or CBRCHM.SKULL_TRAP_OOC_LIMIT
                 if #st.skullTraps >= limit then
                     CBRCHM._cancelAction(sprite, "skull", inCombat
@@ -763,40 +847,64 @@ function CBRCHM.OnTick()
     st.lastTickChecked = now
 
     CBRCHM._syncArena()
-    CBRCHM._syncSaveGlobals()
+    CBRCHM._syncSaveGlobals(false)
     if not CBRCHM.IsActive() then return end
 
-    local inCombat = CBRCHM._pruneSkullTraps(now)
-    CBRCHM._expireAreaSkullTraps(now)
-    CBRCHM._updateTimeStopClock(now)
-
-    if inCombat then
-        st.outOfCombatSince = nil
-    elseif st.outOfCombatSince == nil then
-        st.outOfCombatSince = now
-    end
-    if st.outOfCombatSince and (now - st.outOfCombatSince) >= CBRCHM.COMBAT_END_GRACE_TICKS then
-        st.wishUsedInCombat = {}
-    end
-
+    local portraits = nil
     if type(_G.EEex_Sprite_GetInPortrait) == "function" then
+        portraits = {}
         for i = 0, 5 do
             local ok, p = pcall(_G.EEex_Sprite_GetInPortrait, i)
             if ok and p then
-                if i == 0 and type(_G.EEex_UDToPtr) == "function" and p.m_pArea then
-                    local okPtr, areaPtr = pcall(_G.EEex_UDToPtr, p.m_pArea)
-                    if okPtr and areaPtr then
-                        if st.lastAreaPtr and st.lastAreaPtr ~= areaPtr then
-                            st.skullTraps = {}
-                        end
-                        st.lastAreaPtr = areaPtr
-                    end
+                portraits[i] = p
+            end
+        end
+        local p0 = portraits[0]
+        if p0 and type(_G.EEex_UDToPtr) == "function" and p0.m_pArea then
+            local okPtr, areaPtr = pcall(_G.EEex_UDToPtr, p0.m_pArea)
+            if okPtr and areaPtr then
+                if st.lastAreaPtr and st.lastAreaPtr ~= areaPtr then
+                    st.skullTraps = {}
                 end
+                st.lastAreaPtr = areaPtr
+            end
+        end
+    end
+
+    local hasSkullTraps = (#st.skullTraps > 0)
+    local hasWishCombat = (next(st.wishUsedInCombat) ~= nil)
+    if hasSkullTraps or hasWishCombat then
+        local inCombat = CBRCHM._isInCombat(now)
+        if hasSkullTraps then
+            CBRCHM._pruneSkullTraps(now, inCombat)
+            if not inCombat then
+                CBRCHM._expireAreaSkullTraps(now, inCombat)
+            end
+        end
+        if inCombat then
+            st.outOfCombatSince = nil
+        elseif st.outOfCombatSince == nil then
+            st.outOfCombatSince = now
+        end
+        if st.outOfCombatSince and (now - st.outOfCombatSince) >= CBRCHM.COMBAT_END_GRACE_TICKS then
+            st.wishUsedInCombat = {}
+        end
+    else
+        st.outOfCombatSince = now
+    end
+    CBRCHM._updateTimeStopClock(now)
+
+    if portraits then
+        local blockWish = CBRCHM.IsRuleActive("BlockWishMulti")
+        local blockTS = CBRCHM.IsRuleActive("BlockTimeStopChain")
+        for i = 0, 5 do
+            local p = portraits[i]
+            if p then
                 _refreshSorcererRestState(p)
-                if CBRCHM.IsRuleActive("BlockWishMulti") then
+                if blockWish then
                     _enforceMemorizationCap(p, "SPWI915", 1)
                 end
-                if CBRCHM.IsRuleActive("BlockTimeStopChain") then
+                if blockTS then
                     _enforceMemorizationCap(p, "SPWI909", 1)
                 end
             end
@@ -834,7 +942,7 @@ function CBRCHM._HookReformButton()
     if not ok then CBRCHM._state.uiHooked = false end
 end
 
-local function _populateUiStrings()
+function CBRCHM._populateUiStrings()
     _G.uiStrings = _G.uiStrings or {}
     local strings = {
         CBRCHM_Tab = "Challenge Mode",
@@ -858,8 +966,26 @@ local function _populateUiStrings()
         CBRCHM_BlockBalthazarBargain_Desc = "Disable Ascension's peaceful persuasion and suicide exits in Amkethran so Balthazar must be fought.",
     }
     for k, v in pairs(strings) do
-        if _G.uiStrings[k] == nil then _G.uiStrings[k] = v end
+        if _G.uiStrings[k] == nil or _G.uiStrings[k] == k then
+            _G.uiStrings[k] = v
+        end
     end
+    if type(_G.EEex_Options_Private_Tabs) == "table" and #_G.EEex_Options_Private_Tabs > 1
+        and type(_G.EEex_Utility_AlphanumericSortTable) == "function"
+        and type(_G.getUiString) == "function" then
+        pcall(function()
+            _G.EEex_Utility_AlphanumericSortTable(_G.EEex_Options_Private_Tabs, function(tab)
+                return _G.getUiString(tab.label)
+            end)
+            if type(_G.EEex_Options_Private_SpecialSortTabs) == "function" then
+                _G.EEex_Options_Private_SpecialSortTabs()
+            end
+        end)
+    end
+end
+
+local function _populateUiStrings()
+    return CBRCHM._populateUiStrings()
 end
 
 local function _makeBridgeStorage(key)
@@ -873,7 +999,9 @@ local function _makeBridgeStorage(key)
         return option:_getDefault()
     end
     function storage:write(option, value)
-        pcall(CBRCHM.SetOption, key, value)
+        local clean = _asFlag(value, CBRCHM.OPTION_DEFAULTS[key])
+        if CBRCHM.GetOption(key) == clean then return end
+        pcall(CBRCHM.SetOption, key, clean)
     end
     storage.new = function(o)
         o = o or {}
@@ -967,6 +1095,12 @@ function CBRCHM.RegisterOptions()
     end)
 
     CBRCHM.SeedOptions()
+    if not CBRCHM._translationHooked and type(_G.EEex_Menu_AddTranslationLoadedListener) == "function" then
+        CBRCHM._translationHooked = true
+        _G.EEex_Menu_AddTranslationLoadedListener(function()
+            CBRCHM._populateUiStrings()
+        end)
+    end
     CBRCHM._state.optionsRegistered = true
 end
 
@@ -984,10 +1118,11 @@ end
 
 function CBRCHM.Start()
     CBRCHM._loadConfig()
+    CBRCHM._populateUiStrings()
     CBRCHM.SeedOptions()
     CBRCHM._HookReformButton()
     CBRCHM._syncArena()
-    CBRCHM._syncSaveGlobals()
+    CBRCHM._syncSaveGlobals(true)
 
     if CBRCHM._state.hooksInstalled then return end
     if type(_G.EEex_Action_AddSpriteStartedActionListener) == "function" then
@@ -1003,14 +1138,22 @@ function CBRCHM.Start()
     end
     if type(_G.EEex_Menu_AddAfterMainFileLoadedListener) == "function" then
         _G.EEex_Menu_AddAfterMainFileLoadedListener(function()
+            CBRCHM._populateUiStrings()
             CBRCHM._state.uiHooked = false
             CBRCHM._HookReformButton()
         end)
     end
     if type(_G.EEex_Menu_AddAfterMainFileReloadedListener) == "function" then
         _G.EEex_Menu_AddAfterMainFileReloadedListener(function()
+            CBRCHM._populateUiStrings()
             CBRCHM._state.uiHooked = false
             CBRCHM._HookReformButton()
+        end)
+    end
+    if not CBRCHM._translationHooked and type(_G.EEex_Menu_AddTranslationLoadedListener) == "function" then
+        CBRCHM._translationHooked = true
+        _G.EEex_Menu_AddTranslationLoadedListener(function()
+            CBRCHM._populateUiStrings()
         end)
     end
     CBRCHM._state.hooksInstalled = true

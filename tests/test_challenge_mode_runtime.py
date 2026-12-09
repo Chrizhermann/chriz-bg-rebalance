@@ -130,7 +130,7 @@ def _boot_runtime(*, init_ini=None):
     options_store = {}
     tabs = []
     portraits = {}
-    listeners = {"init": [], "destroy": [], "action": [], "tick": []}
+    listeners = {"init": [], "destroy": [], "action": [], "tick": [], "trans": [], "menu_loaded": [], "menu_reloaded": []}
     world = type("World", (), {"m_gameTime": 100})()
     obj_game = type("Game", (), {"m_worldTime": world, "m_nCombatCounter": 0, "m_nTimeStopCaster": 0})()
     g["_py_world"] = world
@@ -219,6 +219,11 @@ def _boot_runtime(*, init_ini=None):
     g["_py_addDestroy"] = lambda fn: listeners["destroy"].append(fn)
     g["_py_addAction"] = lambda fn: listeners["action"].append(fn)
     g["_py_addTick"] = lambda fn: listeners["tick"].append(fn)
+    g["_py_addTrans"] = lambda fn: listeners["trans"].append(fn)
+    g["_py_addMenuLoaded"] = lambda fn: listeners["menu_loaded"].append(fn)
+    g["_py_addMenuReloaded"] = lambda fn: listeners["menu_reloaded"].append(fn)
+    ini_set_calls = []
+    g["_py_setIni"] = lambda sec, key, val: (ini_set_calls.append((sec, key, val)), ini.setdefault(sec, {}).__setitem__(key, val))[1]
     lua.execute("""
     function EEex_Options_Register(i, o) return _py_optRegister(i, o) end
     function EEex_Options_Get(i) return _py_optGet(i) end
@@ -227,7 +232,11 @@ def _boot_runtime(*, init_ini=None):
     function EEex_GameState_AddDestroyedListener(f) return _py_addDestroy(f) end
     function EEex_Action_AddSpriteStartedActionListener(f) return _py_addAction(f) end
     function EEex_Opcode_AddDeferredListsResolvedListener(f) return _py_addTick(f) end
+    function EEex_Menu_AddTranslationLoadedListener(f) return _py_addTrans(f) end
+    function EEex_Menu_AddAfterMainFileLoadedListener(f) return _py_addMenuLoaded(f) end
+    function EEex_Menu_AddAfterMainFileReloadedListener(f) return _py_addMenuReloaded(f) end
     """)
+    g["_py_ini_set_calls"] = ini_set_calls
 
     arena_state = {"calls": []}
     g["_py_arenaSet"] = lambda val: arena_state["calls"].append(bool(val))
@@ -629,6 +638,72 @@ class ChallengeModeRuntimeTests(unittest.TestCase):
         code_v, out_v = run_public(g_van, 370)
         self.assertEqual(0, code_v, out_v)
         self.assertEqual(g_van.original["BALTH.DLG"], g_van.snapshot()["BALTH.DLG"])
+
+    def test_uistrings_survive_l_en_us_wipe_and_unchanged_tab_close_skips_ini_writes(self):
+        lua, g, ini, globals_store, _, options_store, _, _, listeners, _, _, _, _ = _boot_runtime()
+        self.assertEqual("Challenge Mode", g["uiStrings"]["CBRCHM_Tab"])
+
+        # Simulate L_en_US.LUA replacing uiStrings = {} and getUiString self-key caching
+        lua.execute('uiStrings = { CBRCHM_Tab = "CBRCHM_Tab", CBRCHM_Enabled = "CBRCHM_Enabled" }')
+        for fn in listeners["trans"]:
+            fn()
+        self.assertEqual("Challenge Mode", g["uiStrings"]["CBRCHM_Tab"])
+        self.assertEqual("Challenge Mode Active", g["uiStrings"]["CBRCHM_Enabled"])
+
+        # Same if main menu reloads or re-initializes
+        lua.execute('uiStrings = {}')
+        for fn in listeners["menu_loaded"]:
+            fn()
+        self.assertEqual("Challenge Mode", g["uiStrings"]["CBRCHM_Tab"])
+        self.assertEqual("Strict No-Wands Mode (Optional)", g["uiStrings"]["CBRCHM_BlockWands"])
+
+        # Closing EEex_Options without changing options must NOT rewrite INI
+        ini_calls = g["_py_ini_set_calls"]
+        before = len(ini_calls)
+        for oid, opt in options_store.items():
+            opt.storage.write(opt.storage, opt, opt._workingValue)
+        self.assertEqual(before, len(ini_calls))
+
+        # Changing one option writes only that option
+        opt_bw = options_store["CBRCHM_BlockWands"]
+        opt_bw.storage.write(opt_bw.storage, opt_bw, 1)
+        self.assertEqual(before + 1, len(ini_calls))
+        self.assertEqual(("Challenge Mode", "BlockWands", 1), ini_calls[-1])
+
+    def test_idle_ontick_performs_zero_area_los_scans(self):
+        lua, g, _, _, _, _, _, portraits, _, obj_game, world, _, _ = _boot_runtime()
+        cbrchm = g["CBRCHM"]
+        scan_calls = [0]
+
+        class _CountingSprite(_Sprite):
+            def countAllOfTypeStringInRange(self, kind, radius):
+                scan_calls[0] += 1
+                return self._enemies_near
+
+        for slot in range(6):
+            portraits[slot] = _CountingSprite(slot + 1, f"PC{slot}", ea=2)
+
+        # 300 ticks out of combat with no Skull Traps / Wish trackers -> 0 LOS scans
+        for t in range(100, 400):
+            world.m_gameTime = t
+            cbrchm.OnTick()
+        self.assertEqual(0, scan_calls[0])
+
+        # Cast 1 OOC Skull Trap -> OnTick prunes with <= 1 pass per tick, then returns to 0 once expired
+        world.m_gameTime = 400
+        cbrchm.OnActionStarted(portraits[0], _Action(95, "SPWI313"))
+        scans_after_cast = scan_calls[0]
+        world.m_gameTime = 401
+        cbrchm.OnTick()
+        self.assertLessEqual(scan_calls[0] - scans_after_cast, 6)  # at most 1 scan per portrait (not 2x)
+
+        world.m_gameTime = 490
+        cbrchm.OnTick()
+        scans_after_expire = scan_calls[0]
+        for t in range(491, 550):
+            world.m_gameTime = t
+            cbrchm.OnTick()
+        self.assertEqual(scans_after_expire, scan_calls[0])
 
 
 if __name__ == "__main__":
