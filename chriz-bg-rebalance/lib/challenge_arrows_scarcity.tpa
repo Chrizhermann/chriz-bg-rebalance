@@ -1,7 +1,17 @@
-// Component 371: Challenge Mode arrow scarcity (Rules #4 and #9).
-// - Removes AROW06 (Arrows of Detonation) from all stores, marks enemy CRE AROW06
-//   UNDROPPABLE | UNSTEALABLE (0x0a), replaces ARE AROW06 with AROW08, and converts
-//   RNDMAGIC.2DA AROW06 jackpot entries (HIGH / HIGH_BG1) to AROW07*2 (~3% drop).
+// Component 371: Challenge Mode arrow rebalance & scarcity (Rules #4 and #9).
+// - Rebalances AROW06 (Arrows of Detonation — Option A):
+//   - Non-magical shaft (ench = 0), single-target flaming arrow projectile (4 / ARROWFLM)
+//     so Protection from Missiles / Physical Mirror intercept it in flight and
+//     op249 on-hit riders apply only to the primary target.
+//   - Normal attack roll (thac0 = 0, no auto-hit) and 1d6 missile base damage;
+//     on hit only, triggers op146 (pw = 0, p2 = 1) -> CBRAR06.SPL.
+//   - CBRAR06.SPL uses a tight 12-ft (192 px) instant-impact AoE projectile (CBRAR06.PRO)
+//     delivering 3d6 Fire damage (Power 3, blocked by Minor Globe, Save vs. Breath
+//     for half, Mask/Mirror-Image bypass) + DWTROLFI troll fire check when present.
+//   - Scarcity: removed from general shops, curated stock in RIBALD (2) & 25SPELL (2),
+//     enemy archers (EA >= 31) keep first stack <= 3 UNSTEALABLE (0x02, droppable on kill),
+//     dungeon chests keep <= 2 in BG0511/AR0511 & BD5200 (0 elsewhere), and ~2%
+//     AROW06*2 rare random loot in RNDMAGIC.2DA (HIGH / HIGH_BG1).
 // - Balances AROW07 (Arrows of Dispelling):
 //   - Removes AROW07 from general stores, then adds curated finite store stocks
 //     (HIGHHEDG: 2, STO0703: 4, BDSORCSC: 3, SHOP05: 5, RIBALD: 5, UDDROW25: 4, 25SPELL: 5).
@@ -9,6 +19,265 @@
 //     UNSTEALABLE (0x02) so they remain droppable on kill; extra stacks get 0x0a.
 //   - Curated ARE container caps (BG0511: 5, BG0111: 6, BG0304: 4, BD1010: 3,
 //     BD7200: 5, AR1516: 8, AR3016: 8; other areas capped at 5).
+
+INCLUDE ~chriz-bg-rebalance/lib/sr_bracers.tpa~
+
+<<<<<<<< .../chriz-bg-rebalance-inline/cbr371_empty.bin
+>>>>>>>>
+
+DEFINE_ACTION_FUNCTION cbr_cas_insert_store_stock
+  INT_VAR stock = 1
+  STR_VAR store_res = ~~
+          item_res = ~~
+  RET added
+BEGIN
+  OUTER_SET added = 0
+  ACTION_IF FILE_EXISTS_IN_GAME ~%store_res%.sto~ BEGIN
+    COPY_EXISTING ~%store_res%.sto~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x9c BEGIN
+        READ_ASCII 0 cb_sig (8)
+        PATCH_IF ~%cb_sig%~ STRING_EQUAL ~STORV1.0~ BEGIN
+          READ_LONG 0x34 cb_sale_off
+          READ_LONG 0x38 cb_sale_cnt
+          SET cb_insert = 0 - 1
+          PATCH_IF cb_sale_cnt > 0 AND cb_sale_off >= 0x9c
+            AND cb_sale_off + cb_sale_cnt * 28 <= BUFFER_LENGTH BEGIN
+            SET cb_insert = cb_sale_off + cb_sale_cnt * 28
+          END ELSE PATCH_IF cb_sale_cnt == 0 AND cb_sale_off >= 0x9c
+            AND cb_sale_off <= BUFFER_LENGTH BEGIN
+            SET cb_insert = cb_sale_off
+          END ELSE PATCH_IF cb_sale_cnt == 0 BEGIN
+            SET cb_sale_off = BUFFER_LENGTH
+            WRITE_LONG 0x34 cb_sale_off
+            SET cb_insert = cb_sale_off
+          END
+          PATCH_IF cb_insert >= 0x9c BEGIN
+            INSERT_BYTES cb_insert 28
+            WRITE_ASCIIE cb_insert ~%item_res%~ #8
+            WRITE_SHORT (cb_insert + 0x08) 0
+            WRITE_SHORT (cb_insert + 0x0a) 1
+            WRITE_SHORT (cb_insert + 0x0c) 0
+            WRITE_SHORT (cb_insert + 0x0e) 0
+            WRITE_LONG (cb_insert + 0x10) 1
+            WRITE_LONG (cb_insert + 0x14) stock
+            WRITE_LONG (cb_insert + 0x18) 0
+            WRITE_LONG 0x38 (cb_sale_cnt + 1)
+            PATCH_FOR_EACH cb_field IN 0x2c 0x4c 0x70 BEGIN
+              READ_LONG cb_field cb_off
+              PATCH_IF cb_off >= cb_insert BEGIN
+                WRITE_LONG cb_field (cb_off + 28)
+              END
+            END
+            SET added = 1
+          END
+        END
+      END
+    BUT_ONLY
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbr_cas_rebalance_arow06
+BEGIN
+  ACTION_IF NOT FILE_EXISTS_IN_GAME ~AROW06.ITM~ BEGIN
+    PRINT ~Challenge arrow scarcity: optional item AROW06.ITM is absent; skipping detonation overhaul.~
+  END ELSE BEGIN
+    // Build compact 12-ft (192 px) instant-impact AoE projectile CBRAR06.PRO.
+    MKDIR ~weidu_external/workspace/chriz-bg-rebalance~
+    ACTION_IF FILE_EXISTS_IN_GAME ~ARROWEX.PRO~ BEGIN
+      COPY_EXISTING ~ARROWEX.PRO~ ~weidu_external/workspace/chriz-bg-rebalance/CBRAR06.PRO~
+        PATCH_IF BUFFER_LENGTH < 0x300 BEGIN
+          SET cur = BUFFER_LENGTH
+          INSERT_BYTES cur (0x300 - cur)
+          WRITE_ASCII 0x00 ~PRO V1.0~ #8
+        END
+        WRITE_SHORT 0x08 3
+        WRITE_SHORT 0x0a 255
+        WRITE_LONG 0x0c 2
+        WRITE_ASCII 0x10 ~~ #8
+        WRITE_ASCII 0x18 ~EFF_M21~ #8
+        WRITE_LONG 0x100 0
+        WRITE_ASCII 0x104 ~~ #8
+        WRITE_ASCII 0x10c ~~ #8
+        WRITE_LONG 0x200 0
+        WRITE_SHORT 0x204 192
+        WRITE_SHORT 0x206 192
+    END ELSE BEGIN
+      COPY ~.../chriz-bg-rebalance-inline/cbr371_empty.bin~ ~weidu_external/workspace/chriz-bg-rebalance/CBRAR06.PRO~
+        DELETE_BYTES 0 BUFFER_LENGTH
+        INSERT_BYTES 0 0x300
+        WRITE_ASCII 0x00 ~PRO V1.0~ #8
+        WRITE_SHORT 0x08 3
+        WRITE_SHORT 0x0a 255
+        WRITE_LONG 0x0c 2
+        WRITE_ASCII 0x18 ~EFF_M21~ #8
+        WRITE_LONG 0x200 0
+        WRITE_SHORT 0x204 192
+        WRITE_SHORT 0x206 192
+        WRITE_BYTE 0x217 0xfe
+        WRITE_BYTE 0x218 0x43
+        WRITE_SHORT 0x21a 0x004f
+        WRITE_ASCII 0x21c ~SPFIREPI~ #8
+    END
+
+    OUTER_SET cbr_arow06_proj = 3
+    ACTION_IF FILE_EXISTS_IN_GAME ~PROJECTL.IDS~ AND FILE_EXISTS_IN_GAME ~MISSILE.IDS~ BEGIN
+      ADD_PROJECTILE ~weidu_external/workspace/chriz-bg-rebalance/CBRAR06.PRO~
+      OUTER_SET cbr_arow06_proj = CBRAR06
+    END
+
+    // Build CBRAR06.SPL: Power 3 fire blast (3d6 Fire, Save vs. Breath for half, bypass Mirror Image).
+    OUTER_SPRINT cbr06_fx ~~
+    ACTION_IF FILE_EXISTS_IN_GAME ~DWTROLFI.EFF~ BEGIN
+      OUTER_PATCH_SAVE cbr06_fx ~%cbr06_fx%~ BEGIN
+        SET p = BUFFER_LENGTH
+        INSERT_BYTES p 48
+        WRITE_SHORT (p + 0) 177
+        WRITE_BYTE (p + 2) 2
+        WRITE_BYTE (p + 3) 3
+        WRITE_LONG (p + 4) 129
+        WRITE_LONG (p + 8) 4
+        WRITE_BYTE (p + 12) 1
+        WRITE_BYTE (p + 13) 1
+        WRITE_BYTE (p + 18) 100
+        WRITE_ASCII (p + 20) ~DWTROLFI~ #8
+      END
+    END
+    OUTER_PATCH_SAVE cbr06_fx ~%cbr06_fx%~ BEGIN
+      SET p = BUFFER_LENGTH
+      INSERT_BYTES p 48
+      WRITE_SHORT (p + 0) 12
+      WRITE_BYTE (p + 2) 2
+      WRITE_BYTE (p + 3) 3
+      WRITE_LONG (p + 4) 0
+      WRITE_LONG (p + 8) 0x80000
+      WRITE_BYTE (p + 12) 1
+      WRITE_BYTE (p + 13) 1
+      WRITE_BYTE (p + 18) 100
+      WRITE_LONG (p + 28) 3
+      WRITE_LONG (p + 32) 6
+      WRITE_LONG (p + 36) 0x01000002
+      WRITE_LONG (p + 40) 0
+      WRITE_LONG (p + 44) 0x100
+    END
+    OUTER_SET cbr06_fx_len = 0
+    OUTER_PATCH ~%cbr06_fx%~ BEGIN SET cbr06_fx_len = BUFFER_LENGTH END
+    OUTER_SET cbr06_nfx = cbr06_fx_len / 48
+
+    COPY ~.../chriz-bg-rebalance-inline/cbr371_empty.bin~ ~override/CBRAR06.SPL~
+      DELETE_BYTES 0 BUFFER_LENGTH
+      INSERT_BYTES 0 (0x9a + cbr06_fx_len)
+      WRITE_ASCII 0x00 ~SPL V1  ~ #8
+      WRITE_LONG 0x08 (0 - 1)
+      WRITE_LONG 0x0c (0 - 1)
+      WRITE_LONG 0x18 0
+      WRITE_SHORT 0x1c 0
+      WRITE_LONG 0x34 3
+      WRITE_LONG 0x50 (0 - 1)
+      WRITE_LONG 0x54 (0 - 1)
+      WRITE_LONG 0x64 0x72
+      WRITE_SHORT 0x68 1
+      WRITE_LONG 0x6a 0x9a
+      WRITE_SHORT 0x6e 0
+      WRITE_SHORT 0x70 0
+      // Ability 0
+      WRITE_BYTE 0x72 1
+      WRITE_SHORT 0x74 4
+      WRITE_BYTE 0x7e 1
+      WRITE_SHORT 0x80 32767
+      WRITE_SHORT 0x82 1
+      WRITE_SHORT 0x84 0
+      WRITE_SHORT 0x90 cbr06_nfx
+      WRITE_SHORT 0x92 0
+      WRITE_SHORT 0x94 1
+      WRITE_SHORT 0x98 cbr_arow06_proj
+      WRITE_ASCIIE 0x9a ~%cbr06_fx%~ (cbr06_fx_len)
+
+    // Overwrite AROW06.ITM: non-magical mechanical hit -> op146 (pw=0, rd=0, p2=1) -> CBRAR06.
+    OUTER_PATCH_SAVE cbr06_trigger ~~ BEGIN
+      INSERT_BYTES 0 48
+      WRITE_SHORT 0 146
+      WRITE_BYTE 2 2
+      WRITE_BYTE 3 0
+      WRITE_LONG 4 0
+      WRITE_LONG 8 1
+      WRITE_BYTE 12 1
+      WRITE_BYTE 13 0
+      WRITE_LONG 14 0
+      WRITE_BYTE 18 100
+      WRITE_BYTE 19 0
+      WRITE_ASCII 20 ~CBRAR06~ #8
+    END
+
+    COPY_EXISTING ~AROW06.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        SET cb_stride = 56 LPM cbrsb_read
+        PATCH_IF cb_readable BEGIN
+          WRITE_SHORT 0x1c 5
+          WRITE_LONG 0x60 0
+          LPM cbrsb_ensure_ability
+          SET cb_patched_ranged = 0
+          FOR (cb_i = 0; cb_i < cb_na; ++cb_i) BEGIN
+            SPRINT cb_raw $cb_headers(~%cb_i%~)
+            INNER_PATCH ~%cb_raw%~ BEGIN READ_BYTE 0 cb_atype END
+            PATCH_IF cb_atype == 2 OR (cb_i == 0 AND cb_na == 1) BEGIN
+              SET cb_patched_ranged = 1
+              INNER_PATCH_SAVE $cb_headers(~%cb_i%~) ~%cb_raw%~ BEGIN
+                WRITE_BYTE 0 2
+                WRITE_BYTE 2 1
+                READ_ASCII 4 cb_icon (8) NULL
+                PATCH_IF ~%cb_icon%~ STRING_EQUAL_CASE ~~ BEGIN
+                  WRITE_ASCII 4 ~IAROW06~ #8
+                END
+                WRITE_BYTE 12 1
+                READ_SHORT 14 cb_rng
+                PATCH_IF cb_rng < 50 BEGIN WRITE_SHORT 14 75 END
+                WRITE_SHORT 16 1
+                WRITE_SHORT 18 0
+                WRITE_SHORT 20 0
+                WRITE_SHORT 22 6
+                WRITE_SHORT 24 1
+                WRITE_SHORT 26 0
+                WRITE_SHORT 28 4
+                WRITE_SHORT 34 1
+                WRITE_SHORT 36 1
+                WRITE_SHORT 42 4
+              END
+              SPRINT $cb_effects(~%cb_i%~) ~%cbr06_trigger%~
+            END
+          END
+          PATCH_IF NOT cb_patched_ranged AND cb_na > 0 BEGIN
+            SPRINT cb_raw $cb_headers(~0~)
+            INNER_PATCH_SAVE $cb_headers(~0~) ~%cb_raw%~ BEGIN
+              WRITE_BYTE 0 2
+              WRITE_BYTE 2 1
+              WRITE_ASCII 4 ~IAROW06~ #8
+              WRITE_BYTE 12 1
+              WRITE_SHORT 14 75
+              WRITE_SHORT 16 1
+              WRITE_SHORT 18 0
+              WRITE_SHORT 20 0
+              WRITE_SHORT 22 6
+              WRITE_SHORT 24 1
+              WRITE_SHORT 26 0
+              WRITE_SHORT 28 4
+              WRITE_SHORT 34 1
+              WRITE_SHORT 36 1
+              WRITE_SHORT 42 4
+            END
+            SPRINT $cb_effects(~0~) ~%cbr06_trigger%~
+          END
+          LPM cbrsb_write
+          PATCH_IF ~%EE_LANGUAGE%~ STRING_EQUAL_CASE ~en_us~ BEGIN
+            SAY DESC @3710
+          END ELSE BEGIN
+            PATCH_PRINT ~Challenge arrow scarcity: no %EE_LANGUAGE% translation; existing text retained for AROW06.~
+          END
+        END ELSE BEGIN
+          PATCH_PRINT ~Challenge arrow scarcity: AROW06.ITM has unreadable tables; leaving item unchanged.~
+        END
+      END
+  END
+END
 
 DEFINE_ACTION_FUNCTION cbr_install_challenge_arrows_scarcity
 BEGIN
@@ -21,7 +290,10 @@ BEGIN
     OUTER_SPRINT cbr_cas_fire_fallback ~AROW08~
   END
 
-  // 1. Stores: remove AROW07 & AROW06 everywhere, then add curated finite AROW07 stock.
+  // 0. Overhaul AROW06 (Option A: single-target flaming shaft -> 12-ft 3d6 Power-3 fireball on hit).
+  LAF cbr_cas_rebalance_arow06 END
+
+  // 1. Stores: remove AROW07 & AROW06 everywhere, then add curated finite AROW07 & AROW06 stock.
   OUTER_SET cbr_cas_sto_count = 0
   COPY_EXISTING_REGEXP GLOB ~^.+\.sto$~ ~override~
     PATCH_IF BUFFER_LENGTH >= 0x9c BEGIN
@@ -67,52 +339,30 @@ BEGIN
     ~25SPELL~ => 5
   END
   ACTION_PHP_EACH cbr_cas_sto_stock AS cb_store => cb_stock BEGIN
-    ACTION_IF FILE_EXISTS_IN_GAME ~%cb_store%.sto~ BEGIN
-      COPY_EXISTING ~%cb_store%.sto~ ~override~
-        PATCH_IF BUFFER_LENGTH >= 0x9c BEGIN
-          READ_ASCII 0 cb_sig (8)
-          PATCH_IF ~%cb_sig%~ STRING_EQUAL ~STORV1.0~ BEGIN
-            READ_LONG 0x34 cb_sale_off
-            READ_LONG 0x38 cb_sale_cnt
-            SET cb_insert = 0 - 1
-            PATCH_IF cb_sale_cnt > 0 AND cb_sale_off >= 0x9c
-              AND cb_sale_off + cb_sale_cnt * 28 <= BUFFER_LENGTH BEGIN
-              SET cb_insert = cb_sale_off + cb_sale_cnt * 28
-            END ELSE PATCH_IF cb_sale_cnt == 0 AND cb_sale_off >= 0x9c
-              AND cb_sale_off <= BUFFER_LENGTH BEGIN
-              SET cb_insert = cb_sale_off
-            END ELSE PATCH_IF cb_sale_cnt == 0 BEGIN
-              SET cb_sale_off = BUFFER_LENGTH
-              WRITE_LONG 0x34 cb_sale_off
-              SET cb_insert = cb_sale_off
-            END
-            PATCH_IF cb_insert >= 0x9c BEGIN
-              INSERT_BYTES cb_insert 28
-              WRITE_ASCII cb_insert ~AROW07~ #8
-              WRITE_SHORT (cb_insert + 0x08) 0
-              WRITE_SHORT (cb_insert + 0x0a) 1
-              WRITE_SHORT (cb_insert + 0x0c) 0
-              WRITE_SHORT (cb_insert + 0x0e) 0
-              WRITE_LONG (cb_insert + 0x10) 1
-              WRITE_LONG (cb_insert + 0x14) cb_stock
-              WRITE_LONG (cb_insert + 0x18) 0
-              WRITE_LONG 0x38 (cb_sale_cnt + 1)
-              PATCH_FOR_EACH cb_field IN 0x2c 0x4c 0x70 BEGIN
-                READ_LONG cb_field cb_off
-                PATCH_IF cb_off >= cb_insert BEGIN
-                  WRITE_LONG cb_field (cb_off + 28)
-                END
-              END
-              SET cbr_cas_sto_count += 1
-            END
-          END
-        END
-      BUT_ONLY
+    LAF cbr_cas_insert_store_stock
+      INT_VAR stock = cb_stock
+      STR_VAR store_res = EVAL ~%cb_store%~ item_res = ~AROW07~
+      RET cb_added = added
     END
+    OUTER_SET cbr_cas_sto_count += cb_added
+  END
+
+  ACTION_DEFINE_ASSOCIATIVE_ARRAY cbr_cas_sto_stock_06 BEGIN
+    RIBALD    => 2
+    ~25SPELL~ => 2
+  END
+  ACTION_PHP_EACH cbr_cas_sto_stock_06 AS cb_store => cb_stock BEGIN
+    LAF cbr_cas_insert_store_stock
+      INT_VAR stock = cb_stock
+      STR_VAR store_res = EVAL ~%cb_store%~ item_res = ~AROW06~
+      RET cb_added = added
+    END
+    OUTER_SET cbr_cas_sto_count += cb_added
   END
 
   // 2. Creatures (EA >= 31):
-  // - AROW06 stays UNSTEALABLE | UNDROPPABLE (0x0a).
+  // - AROW06 first stack capped at qty <= 3 with UNSTEALABLE (0x02, droppable on kill);
+  //   any extra AROW06 stacks on the same creature get 0x0a.
   // - AROW07 first stack capped at qty <= 2 with UNSTEALABLE (0x02, droppable on kill);
   //   any extra AROW07 stacks on the same creature get 0x0a.
   OUTER_SET cbr_cas_cre_count = 0
@@ -126,16 +376,32 @@ BEGIN
         PATCH_IF cb_items_cnt > 0 AND cb_items_off >= 0x2d4
           AND cb_items_off + cb_items_cnt * 20 <= BUFFER_LENGTH BEGIN
           SET cb_touched = 0
+          SET cb_got_arow06 = 0
           SET cb_got_arow07 = 0
           FOR (cb_i = 0; cb_i < cb_items_cnt; ++cb_i) BEGIN
             SET cb_entry = cb_items_off + cb_i * 20
             READ_ASCII cb_entry cb_res (8) NULL
             PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~AROW06~ BEGIN
-              READ_LONG (cb_entry + 16) cb_flags
-              SET cb_new_flags = cb_flags BOR 0x0a // UNSTEALABLE (0x02) | UNDROPPABLE (0x08)
-              PATCH_IF cb_new_flags != cb_flags BEGIN
-                WRITE_LONG (cb_entry + 16) cb_new_flags
-                SET cb_touched = 1
+              PATCH_IF cb_got_arow06 == 0 BEGIN
+                SET cb_got_arow06 = 1
+                READ_SHORT (cb_entry + 10) cb_qty
+                PATCH_IF cb_qty > 3 BEGIN
+                  WRITE_SHORT (cb_entry + 10) 3
+                  SET cb_touched = 1
+                END
+                READ_LONG (cb_entry + 16) cb_flags
+                SET cb_new_flags = cb_flags BOR 0x02 // UNSTEALABLE (0x02), drops on kill
+                PATCH_IF cb_new_flags != cb_flags BEGIN
+                  WRITE_LONG (cb_entry + 16) cb_new_flags
+                  SET cb_touched = 1
+                END
+              END ELSE BEGIN
+                READ_LONG (cb_entry + 16) cb_flags
+                SET cb_new_flags = cb_flags BOR 0x0a // extra quiver stack undroppable
+                PATCH_IF cb_new_flags != cb_flags BEGIN
+                  WRITE_LONG (cb_entry + 16) cb_new_flags
+                  SET cb_touched = 1
+                END
               END
             END ELSE PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~AROW07~ BEGIN
               PATCH_IF cb_got_arow07 == 0 BEGIN
@@ -167,7 +433,7 @@ BEGIN
     END
   BUT_ONLY
 
-  // 3. Areas: replace AROW06 -> AROW08 and enforce curated AROW07 chest caps.
+  // 3. Areas: curated AROW06 (BG0511/AR0511/BD5200 <= 2, 0 elsewhere) & AROW07 chest caps.
   OUTER_SET cbr_cas_are_count = 0
   COPY_EXISTING_REGEXP GLOB ~^.+\.are$~ ~override~
     PATCH_IF BUFFER_LENGTH >= 0x11c BEGIN
@@ -178,6 +444,7 @@ BEGIN
         PATCH_IF cb_items_cnt > 0 AND cb_items_off >= 0x11c
           AND cb_items_off + cb_items_cnt * 20 <= BUFFER_LENGTH BEGIN
           SET cb_cap = 5
+          SET cb_cap_06 = 0
           SPRINT cb_disp_fallback ~%cbr_cas_bg2_fallback%~
           PATCH_IF ~%SOURCE_RES%~ STRING_MATCHES_REGEXP ~^[Bb][GgDd].*$~ == 0 BEGIN
             SPRINT cb_disp_fallback ~AROW02~
@@ -185,6 +452,7 @@ BEGIN
           PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~BG0511~
             OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~AR0511~ BEGIN
             SET cb_cap = 5
+            SET cb_cap_06 = 2
             SPRINT cb_disp_fallback ~AROW02~
           END ELSE PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~BG0111~
             OR ~%SOURCE_RES%~ STRING_EQUAL_CASE ~AR0111~ BEGIN
@@ -197,6 +465,8 @@ BEGIN
           END ELSE PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~BD1010~ BEGIN
             SET cb_cap = 3
             SPRINT cb_disp_fallback ~AROW02~
+          END ELSE PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~BD5200~ BEGIN
+            SET cb_cap_06 = 2
           END ELSE PATCH_IF ~%SOURCE_RES%~ STRING_EQUAL_CASE ~BD7200~ BEGIN
             SET cb_cap = 5
             SPRINT cb_disp_fallback ~AROW02~
@@ -206,13 +476,26 @@ BEGIN
             SPRINT cb_disp_fallback ~%cbr_cas_bg2_fallback%~
           END
           SET cb_kept = 0
+          SET cb_kept_06 = 0
           SET cb_touched = 0
           FOR (cb_i = 0; cb_i < cb_items_cnt; ++cb_i) BEGIN
             SET cb_entry = cb_items_off + cb_i * 20
             READ_ASCII cb_entry cb_res (8) NULL
             PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~AROW06~ BEGIN
-              WRITE_ASCIIE cb_entry ~%cbr_cas_fire_fallback%~ #8
-              SET cb_touched = 1
+              READ_SHORT (cb_entry + 10) cb_qty
+              SET cb_eff_qty = (cb_qty > 0 ? cb_qty : 1)
+              PATCH_IF cb_kept_06 < cb_cap_06 BEGIN
+                SET cb_remain = cb_cap_06 - cb_kept_06
+                SET cb_allow = (cb_remain < cb_eff_qty ? cb_remain : cb_eff_qty)
+                PATCH_IF cb_allow != cb_qty BEGIN
+                  WRITE_SHORT (cb_entry + 10) cb_allow
+                  SET cb_touched = 1
+                END
+                SET cb_kept_06 += cb_allow
+              END ELSE BEGIN
+                WRITE_ASCIIE cb_entry ~%cbr_cas_fire_fallback%~ #8
+                SET cb_touched = 1
+              END
             END ELSE PATCH_IF ~%cb_res%~ STRING_EQUAL_CASE ~AROW07~ BEGIN
               READ_SHORT (cb_entry + 10) cb_qty
               SET cb_eff_qty = (cb_qty > 0 ? cb_qty : 1)
@@ -236,12 +519,16 @@ BEGIN
     END
   BUT_ONLY
 
-  // 4. Random Treasure (RNDMAGIC.2DA): replace leaked AROW06 (HIGH / HIGH_BG1 roll 16, ~3%) with AROW07*2.
+  // 4. Random Treasure (RNDMAGIC.2DA):
+  // - Convert bare AROW06 (roll 16 in HIGH / HIGH_BG1) -> AROW07*2.
+  // - Replace duplicate RNDWEP02 (roll 19, ~2% in HIGH) and AROW08 (roll 17 in HIGH_BG1) -> AROW06*2.
   // Use REPLACE_TEXTUALLY rather than 2DA col helpers because vanilla HIGH rows have 19 tokens instead of 20.
   ACTION_IF FILE_EXISTS_IN_GAME ~RNDMAGIC.2DA~ BEGIN
     COPY_EXISTING ~RNDMAGIC.2DA~ ~override~
       REPLACE_TEXTUALLY CASE_INSENSITIVE ~\([ %TAB%]\)AROW06\([ %TAB%%WNL%]\)~ ~\1AROW07*2\2~
       REPLACE_TEXTUALLY CASE_INSENSITIVE ~\([ %TAB%]\)AROW06$~ ~\1AROW07*2~
+      REPLACE_TEXTUALLY CASE_INSENSITIVE ~^\(HIGH[ %TAB%].*[ %TAB%]RNDWEP02[ %TAB%]+\)RNDWEP02\([ %TAB%]+RNDWEP03\([ %TAB%%WNL%]\|$\)\)~ ~\1AROW06*2\2~
+      REPLACE_TEXTUALLY CASE_INSENSITIVE ~^\(HIGH_BG1[ %TAB%].*[ %TAB%]AROW07\*2[ %TAB%]+\)AROW08\([ %TAB%%WNL%]\|$\)~ ~\1AROW06*2\2~
     BUT_ONLY
   END
 

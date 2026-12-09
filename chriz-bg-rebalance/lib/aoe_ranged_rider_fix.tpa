@@ -1,0 +1,279 @@
+// Component 304: Fix AoE & Scorcher ranged weapon on-hit rider broadcast (op249 bug).
+// In EE 2.7.3.0, when an .ITM ranged ability (atype = 2) uses an Area-of-Effect
+// or Scorcher projectile directly, any op249 ranged on-hit riders active on the
+// shooter (Poison Weapon, Called Shot, HLAs, bow/crossbow hit effects) apply to
+// every creature in the area instead of only the primary target.
+// Converting the .ITM ranged ability to a single-target projectile and moving the
+// original AoE/Scorcher projectile + payload effects into a private subspell
+// triggered via op146 (p2 = 1) isolates op249 riders to the primary target.
+
+INCLUDE ~chriz-bg-rebalance/lib/sr_bracers.tpa~
+
+<<<<<<<< .../chriz-bg-rebalance-inline/cbr304_empty.bin
+>>>>>>>>
+
+DEFINE_ACTION_FUNCTION cbr304_make_instant_pro
+  INT_VAR src_proj = 1
+  STR_VAR pro_res = ~~
+  RET out_proj
+BEGIN
+  OUTER_SET out_proj = src_proj
+  ACTION_IF NOT (~%pro_res%~ STRING_EQUAL_CASE ~~)
+    AND src_proj != 109
+    AND src_proj > 1
+    AND FILE_EXISTS_IN_GAME ~PROJECTL.IDS~
+    AND FILE_EXISTS_IN_GAME ~MISSILE.IDS~ BEGIN
+    OUTER_SET ids_idx = src_proj - 1
+    OUTER_SPRINT src_pro ~~
+    COPY_EXISTING - ~PROJECTL.IDS~ ~override~
+      LOOKUP_IDS_SYMBOL_OF_INT src_pro ~projectl~ ids_idx
+    ACTION_IF ~%src_pro%~ STRING_EQUAL_CASE ~%pro_res%~ BEGIN
+      OUTER_SET out_proj = src_proj
+    END ELSE ACTION_IF (~%src_pro%~ STRING_MATCHES_REGEXP ~^[0-9]+$~ != 0)
+      AND FILE_EXISTS_IN_GAME ~%src_pro%.PRO~ BEGIN
+      OUTER_SET is_aoe_pro = 0
+      COPY_EXISTING - ~%src_pro%.PRO~ ~override~
+        PATCH_IF BUFFER_LENGTH >= 0x300 BEGIN
+          READ_ASCII 0 pro_sig (8)
+          READ_SHORT 0x08 pro_type
+          PATCH_IF ~%pro_sig%~ STRING_EQUAL ~PRO V1.0~ AND pro_type == 3 BEGIN
+            SET is_aoe_pro = 1
+          END
+        END
+      ACTION_IF is_aoe_pro BEGIN
+        MKDIR ~weidu_external/workspace/chriz-bg-rebalance~
+        COPY_EXISTING ~%src_pro%.PRO~ ~weidu_external/workspace/chriz-bg-rebalance/%pro_res%.PRO~
+          WRITE_SHORT 0x0a 255
+          WRITE_ASCII 0x10 ~~ #8
+          WRITE_LONG 0x100 0
+          WRITE_ASCII 0x104 ~~ #8
+          WRITE_ASCII 0x10c ~~ #8
+        ADD_PROJECTILE ~weidu_external/workspace/chriz-bg-rebalance/%pro_res%.PRO~
+        OUTER_SET out_proj = EVAL ~%%pro_res%%~
+      END
+    END
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbr304_write_subspell
+  INT_VAR sub_proj = 1
+  STR_VAR subspell_res = ~~
+          payload_fx = ~~
+BEGIN
+  OUTER_SET fx_len = 0
+  OUTER_PATCH ~%payload_fx%~ BEGIN SET fx_len = BUFFER_LENGTH END
+  OUTER_SET n_fx = fx_len / 48
+  OUTER_SET valid_len = n_fx * 48
+  COPY ~.../chriz-bg-rebalance-inline/cbr304_empty.bin~ ~override/%subspell_res%.SPL~
+    DELETE_BYTES 0 BUFFER_LENGTH
+    INSERT_BYTES 0 (0x9a + valid_len)
+    WRITE_ASCII 0x00 ~SPL V1  ~ #8
+    WRITE_LONG 0x08 (0 - 1)
+    WRITE_LONG 0x0c (0 - 1)
+    WRITE_LONG 0x18 0
+    WRITE_SHORT 0x1c 0
+    WRITE_LONG 0x34 1
+    WRITE_LONG 0x50 (0 - 1)
+    WRITE_LONG 0x54 (0 - 1)
+    WRITE_LONG 0x64 0x72
+    WRITE_SHORT 0x68 1
+    WRITE_LONG 0x6a 0x9a
+    WRITE_SHORT 0x6e 0
+    WRITE_SHORT 0x70 0
+    // Ability 0 (0x72..0x99)
+    WRITE_BYTE 0x72 1
+    WRITE_SHORT 0x74 4
+    WRITE_BYTE 0x7e 1
+    WRITE_SHORT 0x80 32767
+    WRITE_SHORT 0x82 1
+    WRITE_SHORT 0x84 0
+    WRITE_SHORT 0x90 n_fx
+    WRITE_SHORT 0x92 0
+    WRITE_SHORT 0x94 1
+    WRITE_SHORT 0x98 sub_proj
+    PATCH_IF valid_len > 0 BEGIN
+      WRITE_ASCIIE 0x9a ~%payload_fx%~ (valid_len)
+    END
+END
+
+DEFINE_ACTION_FUNCTION cbr304_patch_item
+  INT_VAR single_proj = 4
+  STR_VAR item_res = ~~
+          subspell_res = ~~
+          pro_res = ~~
+  RET patched
+BEGIN
+  OUTER_SET patched = 0
+  ACTION_IF NOT FILE_EXISTS_IN_GAME ~%item_res%.ITM~ BEGIN
+    PRINT ~CBR 304: optional item %item_res%.ITM is absent; continuing.~
+  END ELSE BEGIN
+    OUTER_SET found_ab = 0 - 1
+    OUTER_SET old_proj = 0
+    OUTER_SPRINT old_fx ~~
+    OUTER_SET readable = 0
+    COPY_EXISTING - ~%item_res%.ITM~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+        READ_ASCII 0 itm_sig (4)
+        PATCH_IF ~%itm_sig%~ STRING_EQUAL ~ITM ~ BEGIN
+          SET cb_stride = 56 LPM cbrsb_read
+          SET readable = cb_readable
+          PATCH_IF cb_readable BEGIN
+            FOR (cb_i = 0; cb_i < cb_na AND found_ab < 0; ++cb_i) BEGIN
+              SPRINT ab_raw $cb_headers(~%cb_i%~)
+              INNER_PATCH ~%ab_raw%~ BEGIN
+                READ_BYTE 0 ab_type
+                READ_SHORT 42 ab_proj
+              END
+              PATCH_IF ab_type == 2 BEGIN
+                SET found_ab = cb_i
+                SET old_proj = ab_proj
+                SPRINT old_fx $cb_effects(~%cb_i%~)
+              END
+            END
+          END
+        END
+      END
+    ACTION_IF NOT readable OR found_ab < 0 BEGIN
+      PRINT ~CBR 304: %item_res%.ITM has no readable ranged ability; leaving unchanged.~
+    END ELSE BEGIN
+      OUTER_SET old_fx_len = 0
+      OUTER_PATCH ~%old_fx%~ BEGIN SET old_fx_len = BUFFER_LENGTH END
+      OUTER_SET old_nfx = old_fx_len / 48
+      OUTER_SET already_subspell = 0
+      OUTER_SET foreign_subspell = 0
+      ACTION_IF old_nfx == 1 BEGIN
+        OUTER_PATCH ~%old_fx%~ BEGIN
+          READ_SHORT 0 f_op
+          READ_ASCII 20 f_res (8) NULL
+          PATCH_IF f_op == 146 OR f_op == 148 BEGIN
+            PATCH_IF ~%f_res%~ STRING_EQUAL_CASE ~%subspell_res%~ BEGIN
+              SET already_subspell = 1
+            END ELSE PATCH_IF old_proj == single_proj BEGIN
+              SET foreign_subspell = 1
+            END
+          END
+        END
+      END
+
+      ACTION_IF foreign_subspell BEGIN
+        PRINT ~CBR 304: %item_res%.ITM already delegates via single-target op146; leaving unchanged.~
+      END ELSE BEGIN
+        OUTER_SET payload_proj = old_proj
+        OUTER_SPRINT payload_fx ~%old_fx%~
+        ACTION_IF already_subspell AND FILE_EXISTS_IN_GAME ~%subspell_res%.SPL~ BEGIN
+          COPY_EXISTING - ~%subspell_res%.SPL~ ~override~
+            PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+              SET cb_stride = 40 LPM cbrsb_read
+              PATCH_IF cb_readable AND cb_na > 0 BEGIN
+                SPRINT sp_ab $cb_headers(~0~)
+                INNER_PATCH ~%sp_ab%~ BEGIN READ_SHORT 0x26 payload_proj END
+                SPRINT payload_fx $cb_effects(~0~)
+              END
+            END
+        END
+
+        OUTER_SET p_len = 0
+        OUTER_PATCH ~%payload_fx%~ BEGIN SET p_len = BUFFER_LENGTH END
+        OUTER_SET p_nfx = p_len / 48
+
+        ACTION_IF p_nfx == 0 AND payload_proj == single_proj BEGIN
+          PRINT ~CBR 304: %item_res%.ITM has no AoE payload to isolate; continuing.~
+        END ELSE BEGIN
+          // Remap self-referencing op318/op321/op324 guards from %item_res% to %subspell_res%.
+          OUTER_PATCH_SAVE payload_fx ~%payload_fx%~ BEGIN
+            FOR (k = 0; k < p_nfx; ++k) BEGIN
+              READ_SHORT (k * 48) fx_op
+              PATCH_IF fx_op == 318 OR fx_op == 321 OR fx_op == 324 BEGIN
+                READ_ASCII (k * 48 + 20) fx_res (8) NULL
+                PATCH_IF ~%fx_res%~ STRING_EQUAL_CASE ~%item_res%~ BEGIN
+                  WRITE_ASCIIE (k * 48 + 20) ~%subspell_res%~ #8
+                END
+              END
+            END
+          END
+
+          LAF cbr304_make_instant_pro
+            INT_VAR src_proj = payload_proj
+            STR_VAR pro_res = EVAL ~%pro_res%~
+            RET sub_proj = out_proj
+          END
+
+          LAF cbr304_write_subspell
+            INT_VAR sub_proj = sub_proj
+            STR_VAR subspell_res = EVAL ~%subspell_res%~
+                    payload_fx = EVAL ~%payload_fx%~
+          END
+
+          OUTER_PATCH_SAVE cbr304_trigger ~~ BEGIN
+            INSERT_BYTES 0 48
+            WRITE_SHORT 0 146
+            WRITE_BYTE 2 2
+            WRITE_BYTE 3 0
+            WRITE_LONG 4 0
+            WRITE_LONG 8 1
+            WRITE_BYTE 12 1
+            WRITE_BYTE 13 0
+            WRITE_LONG 14 0
+            WRITE_BYTE 18 100
+            WRITE_BYTE 19 0
+            WRITE_ASCIIE 20 ~%subspell_res%~ #8
+          END
+
+          COPY_EXISTING ~%item_res%.ITM~ ~override~
+            SET cb_stride = 56 LPM cbrsb_read
+            PATCH_IF cb_readable AND found_ab < cb_na BEGIN
+              SPRINT ab_raw $cb_headers(~%found_ab%~)
+              INNER_PATCH_SAVE $cb_headers(~%found_ab%~) ~%ab_raw%~ BEGIN
+                WRITE_SHORT 42 single_proj
+              END
+              SPRINT $cb_effects(~%found_ab%~) ~%cbr304_trigger%~
+              LPM cbrsb_write
+              SET patched = 1
+            END
+        END
+      END
+    END
+  END
+END
+
+DEFINE_ACTION_FUNCTION cbr_install_aoe_ranged_rider_fix
+BEGIN
+  OUTER_SET cbr304_count = 0
+  ACTION_FOR_EACH item_res IN AROW06 FRAG01 SECRET03 FRAGSAP FLAM01 SECRET04 BOLT07 BULL07 SORB KUOBOLT3 BEGIN
+    OUTER_SET single_proj = 4
+    OUTER_SPRINT subspell_res ~~
+    OUTER_SPRINT pro_res ~~
+    ACTION_IF ~%item_res%~ STRING_EQUAL_CASE ~AROW06~ BEGIN
+      OUTER_SET single_proj = 4 OUTER_SPRINT subspell_res ~CBR304A6~ OUTER_SPRINT pro_res ~CBR304P1~
+    END ELSE ACTION_IF ~%item_res%~ STRING_EQUAL_CASE ~FRAG01~ BEGIN
+      OUTER_SET single_proj = 12 OUTER_SPRINT subspell_res ~CBR304F1~ OUTER_SPRINT pro_res ~CBR304P2~
+    END ELSE ACTION_IF ~%item_res%~ STRING_EQUAL_CASE ~SECRET03~ BEGIN
+      OUTER_SET single_proj = 12 OUTER_SPRINT subspell_res ~CBR304S3~ OUTER_SPRINT pro_res ~CBR304P3~
+    END ELSE ACTION_IF ~%item_res%~ STRING_EQUAL_CASE ~FRAGSAP~ BEGIN
+      OUTER_SET single_proj = 12 OUTER_SPRINT subspell_res ~CBR304FS~ OUTER_SPRINT pro_res ~CBR304P4~
+    END ELSE ACTION_IF ~%item_res%~ STRING_EQUAL_CASE ~FLAM01~ BEGIN
+      OUTER_SET single_proj = 12 OUTER_SPRINT subspell_res ~CBR304FL~ OUTER_SPRINT pro_res ~~
+    END ELSE ACTION_IF ~%item_res%~ STRING_EQUAL_CASE ~SECRET04~ BEGIN
+      OUTER_SET single_proj = 12 OUTER_SPRINT subspell_res ~CBR304S4~ OUTER_SPRINT pro_res ~~
+    END ELSE ACTION_IF ~%item_res%~ STRING_EQUAL_CASE ~BOLT07~ BEGIN
+      OUTER_SET single_proj = 12 OUTER_SPRINT subspell_res ~CBR304B7~ OUTER_SPRINT pro_res ~CBR304P7~
+    END ELSE ACTION_IF ~%item_res%~ STRING_EQUAL_CASE ~BULL07~ BEGIN
+      OUTER_SET single_proj = 17 OUTER_SPRINT subspell_res ~CBR304BU~ OUTER_SPRINT pro_res ~CBR304P8~
+    END ELSE ACTION_IF ~%item_res%~ STRING_EQUAL_CASE ~SORB~ BEGIN
+      OUTER_SET single_proj = 17 OUTER_SPRINT subspell_res ~CBR304SO~ OUTER_SPRINT pro_res ~CBR304P9~
+    END ELSE ACTION_IF ~%item_res%~ STRING_EQUAL_CASE ~KUOBOLT3~ BEGIN
+      OUTER_SET single_proj = 12 OUTER_SPRINT subspell_res ~CBR304KB~ OUTER_SPRINT pro_res ~CBR304PA~
+    END
+
+    LAF cbr304_patch_item
+      INT_VAR single_proj = single_proj
+      STR_VAR item_res = EVAL ~%item_res%~
+              subspell_res = EVAL ~%subspell_res%~
+              pro_res = EVAL ~%pro_res%~
+      RET item_patched = patched
+    END
+    OUTER_SET cbr304_count += item_patched
+  END
+
+  PRINT ~CBR 304: isolated AoE/Scorcher payloads on %cbr304_count% ranged item(s).~
+END

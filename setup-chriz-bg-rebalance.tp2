@@ -1546,6 +1546,12 @@ BEGIN @303 DESIGNATED 303 GROUP @1300 LABEL ~cbr_fireshield_insect_immunity~
 REQUIRE_PREDICATE (GAME_IS ~bgee bg2ee eet iwdee~) @9303
 LAF cbr_install_fireshield_insects END
 
+BEGIN @304 DESIGNATED 304 GROUP @1300 LABEL ~cbr_aoe_ranged_rider_fix~
+REQUIRE_PREDICATE (GAME_IS ~bgee bg2ee eet iwdee~) @9324
+INCLUDE ~chriz-bg-rebalance/lib/aoe_ranged_rider_fix.tpa~
+LAF cbr_install_aoe_ranged_rider_fix END
+PRINT @9325
+
 BEGIN @310 DESIGNATED 310 GROUP @1300 LABEL ~cbr_party_physical_resistance_90~
 REQUIRE_PREDICATE (GAME_IS ~bg2ee eet~) @9315
 REQUIRE_PREDICATE (FILE_EXISTS_IN_GAME ~M___EEex.lua~) @9316

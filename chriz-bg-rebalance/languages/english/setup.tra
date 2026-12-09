@@ -319,6 +319,9 @@ Allies receive the tide as a bonus while enemies suffer an equal penalty for 5 r
 
 @303 = ~Fire Shield, Salamander & Elemental Transformation immunity to insect swarms (BG:EE / SoD / BG2:EE / EET / IWD:EE)~
 @9303 = ~Fire Shield, Salamander & Elemental Transformation insect immunity supports BG:EE, SoD, BG2:EE, EET, and IWD:EE.~
+@304 = ~Fix AoE & Scorcher ranged weapon on-hit rider broadcast (Arrows of Detonation, Frag Grenades, Scorcher & Flasher bolts, Fire Bullets)~
+@9324 = ~This component requires BG:EE, Siege of Dragonspear, BG2:EE, EET, or IWD:EE.~
+@9325 = ~AoE & Scorcher ranged weapon on-hit rider fix installed.~
 @310 = ~Party physical resistance: half effectiveness above 80%, maximum 90% (EEex)~
 @9315 = ~Party physical resistance supports BG2:EE / EET only.~
 @9316 = ~Party physical resistance requires EEex. Install EEex before this component.~
@@ -375,9 +378,18 @@ Allies receive the tide as a bonus while enemies suffer an equal penalty for 5 r
 @9381 = ~Challenge Mode runtime requires EEex. Install EEex before this component.~
 @9382 = ~Challenge Mode runtime installed. Toggle rules at any time in Options -> EEex Options -> Challenge Mode.~
 
-@371 = ~Challenge Mode arrow scarcity: remove Arrows of Detonation and make Arrows of Dispelling scarce, earned, and limited in shops~
+@371 = ~Challenge Mode arrow rebalance & scarcity: tactical 3d6 Arrows of Detonation and scarce, earned Arrows of Dispelling~
 @9390 = ~Challenge Mode arrow scarcity supports BG:EE, Siege of Dragonspear, BG2:EE or EET.~
-@9391 = ~Challenge Mode arrow scarcity installed: Arrows of Detonation removed; Arrows of Dispelling limited to small shop stocks, capped dungeon chests, 1-2 archer drops, and rare random loot.~
+@9391 = ~Challenge Mode arrow rebalance & scarcity installed: Arrows of Detonation require a normal hit for a 12-ft 3d6 fire blast (Save vs. Breath for half, blocked by Minor Globe); both Detonation and Dispelling arrows limited to curated shops, chests, archer drops, and rare random loot.~
+@3710 = ~This arrow carries a compact alchemical fire charge behind its head. Unlike an enchanted spell missile, the shaft itself is non-magical and must strike its target normally—missing or being deflected in flight prevents the capsule from igniting. Upon a successful hit, the charge detonates in a tight 12-foot fiery blast affecting all creatures in the area; protective globes such as Minor Globe of Invulnerability ward against the resulting fire wave.
+
+STATISTICS:
+
+Damage: 1d6 (missile), +3d6 fire explosion in a 12-ft. radius upon hit (Save vs. Breath for half)
+Damage type: Missile
+Launcher: Bow
+
+Weight: 0~
 
 @225 = ~Wand Rebalance: scroll-like casting times, tiered Summoning/Paralyzation wands, 5d6 Fireball without flat bonus, finite 1-5 charges, no recharging, and scarcity~
 @9225 = ~Wand Rebalance supports BG:EE, Siege of Dragonspear, BG2:EE or EET.~
