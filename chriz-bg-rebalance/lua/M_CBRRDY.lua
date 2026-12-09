@@ -208,7 +208,29 @@ local function actor_key(sprite)
     return normalize(sprite.m_scriptName:get())
 end
 
+local parsed_see_pc_trigger = nil
+
 local function sees_party(sprite)
+    if parsed_see_pc_trigger == nil then
+        if type(EEex_Trigger_ParseConditionalString) == "function" then
+            local ok, parsed = pcall(EEex_Trigger_ParseConditionalString, "See([PC])")
+            if ok and parsed ~= nil then
+                parsed_see_pc_trigger = parsed
+            else
+                parsed_see_pc_trigger = false
+            end
+        else
+            parsed_see_pc_trigger = false
+        end
+    end
+    if parsed_see_pc_trigger then
+        if type(EEex_Trigger_EvalScriptFileConditionalAsAIBase) == "function" then
+            return EEex_Trigger_EvalScriptFileConditionalAsAIBase(
+                parsed_see_pc_trigger, sprite) and true or false
+        elseif parsed_see_pc_trigger.evalConditionalAsAIBase ~= nil then
+            return parsed_see_pc_trigger:evalConditionalAsAIBase(sprite) and true or false
+        end
+    end
     return EEex_Trigger_EvalConditionalStringAsAIBase("See([PC])", sprite) and true or false
 end
 

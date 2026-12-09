@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.16 — 2026-12-09
+
+- **Challenge Mode (`370`, `CBRCHM.lua`):** Eliminated idle `15 Hz` enemy line-of-sight scans and redundant global/table writes (0 idle area LOS scans/sec when no active *Skull Traps* or *Wish* trackers exist), pre-parsed `[ENEMY]` once, cached per-tick combat status, skipped empty `ListsResolved` memorization sweeps, skipped unchanged INI writes on `EEex_Options` tab close, and restored/sorted `CBRCHM_Tab` labels across `L_en_US` translation reloads.
+- **Ambient Spell Readiness (`121`, `M_CBRRDY.lua`):** Pre-compiled `"See([PC])"` once via `EEex_Trigger_ParseConditionalString` + `EEex_Trigger_EvalScriptFileConditionalAsAIBase` instead of re-parsing BAF strings on every tick.
+
 ## v0.8.15 — 2026-12-04
 
 - Challenge Mode Wave 1 (`370`, `371`, `221`, `225`, `226`, `227`, `228`, `229`):
