@@ -213,6 +213,8 @@ BEGIN
         SET cb_stride = 56 LPM cbrsb_read
         PATCH_IF cb_readable BEGIN
           WRITE_SHORT 0x1c 5
+          READ_LONG 0x18 cb_itm_flags
+          WRITE_LONG 0x18 (cb_itm_flags BAND (BNOT 0x40))
           WRITE_LONG 0x60 0
           LPM cbrsb_ensure_ability
           SET cb_patched_ranged = 0

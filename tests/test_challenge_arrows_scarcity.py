@@ -75,6 +75,7 @@ def _are_items(data):
 
 def _arow06_vanilla(*, desc_strref: int = 1) -> bytes:
     header = bytearray(0x72)
+    struct.pack_into("<I", header, 0x18, 0x6C)  # BIT6 Magical flag set in vanilla AROW06
     struct.pack_into("<H", header, 0x1C, 5)
     struct.pack_into("<I", header, 0x60, 1)  # intentionally edited enchantment=1 to verify We Overwrite
     struct.pack_into("<I", header, 0x54, desc_strref)
@@ -193,6 +194,7 @@ class ChallengeArrowsScarcityTests(unittest.TestCase):
 
         # AROW06.ITM Option A binary contract
         arow06_bytes = snap["AROW06.ITM"]
+        self.assertEqual(0x2C, struct.unpack_from("<I", arow06_bytes, 0x18)[0])  # BIT6 Magical cleared
         self.assertEqual(0, struct.unpack_from("<I", arow06_bytes, 0x60)[0])  # non-magical shaft
         arow06 = ItmFile.from_bytes(arow06_bytes)
         self.assertEqual(1, len(arow06.abilities))
