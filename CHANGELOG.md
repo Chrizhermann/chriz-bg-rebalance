@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.17 — 2026-12-12
+
+- **AoE & Scorcher ranged on-hit rider fix (`304`, `cbr_aoe_ranged_rider_fix`):** Isolates the AoE/Scorcher blast payload via `op146 (p2=1)` -> instant-arrival `CBR304P*.PRO` (`speed=255`, cleared travel BAM/WAV, or native `SCORCHER` `109`) subspell (`CBR304*.SPL`, remapped `op318`/`321`/`324` self-guards) on `AROW06`, `FRAG01`, `SECRET03`, `FRAGSAP`, `FLAM01`, `SECRET04`, `BOLT07`, `BULL07`, `SORB`, and `KUOBOLT3` so shooter `op249` riders (such as Assassin *Poison Weapon*) apply only to the primary hit target instead of broadcasting across the AoE/Scorcher path. Supports BG:EE, SoD, BG2:EE, EET, and IWD:EE without EEex.
+- **Challenge Mode `AROW06` Option A & scarcity (`371`, `cbr_challenge_arrows_scarcity`):** Converts *Arrows of Detonation* (`AROW06.ITM`) to a non-magical shaft (`ench = 0`, `BIT6` `0x40` cleared), single-target flaming arrow projectile (`4`), normal attack roll (`thac0 = 0`, `1d6` missile), and hit-only `op146 (p2=1)` -> `CBRAR06.SPL` (12-ft / 192 px instant-impact blast `CBRAR06.PRO`, `3d6` fire, Power `3` blocked by *Minor Globe*, Save vs. Breath for half, Mirror Image bypass, plus `DWTROLFI` check). Restores scarce *Arrows of Detonation* availability (`RIBALD:2`, `25SPELL:2`, enemy archers `<= 3` `0x02`, `BG0511`/`AR0511`/`BD5200 <= 2`, and `AROW06*2` ~2% jackpots in `RNDMAGIC.2DA`).
+
 ## v0.8.16 — 2026-12-09
 
 - **Challenge Mode (`370`, `CBRCHM.lua`):** Eliminated idle `15 Hz` enemy line-of-sight scans and redundant global/table writes (0 idle area LOS scans/sec when no active *Skull Traps* or *Wish* trackers exist), pre-parsed `[ENEMY]` once, cached per-tick combat status, skipped empty `ListsResolved` memorization sweeps, skipped unchanged INI writes on `EEex_Options` tab close, and restored/sorted `CBRCHM_Tab` labels across `L_en_US` translation reloads.
