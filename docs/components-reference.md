@@ -822,3 +822,41 @@ This component intentionally does not include weapon-training changes, Chaos of 
 Divination-school removal, or an EEex APR-cap experiment. Those are separate Tempus design
 components.
 
+### Component 304 — Fix AoE & Scorcher Ranged On-Hit Rider Broadcast
+
+In EE `2.7.3.0`, ranged item abilities (`atype = 2`) that directly use an Area-of-Effect or
+Scorcher projectile broadcast all active `op249` ranged on-hit riders on the shooter (such as
+Assassin *Poison Weapon*, Archer *Called Shot*, or HLAs) to every creature in the blast radius
+or beam instead of only the struck primary target.
+
+Component `304` works independently of Challenge Mode across BG:EE, SoD, BG2:EE, EET, and IWD:EE:
+- Covers `AROW06`, `FRAG01`, `SECRET03`, `FRAGSAP`, `FLAM01`, `SECRET04`, `BOLT07`, `BULL07`, `SORB`,
+  and `KUOBOLT3` (each optional if absent from the installed game).
+- Switches the `.ITM` ranged ability (`atype = 2`) to the matching single-target arrow/bolt/bullet
+  projectile (`4` `ARROWFLM`, `12` `BOLT`, `17` `BULLET`), preserving base physical damage and THAC0,
+  and triggers a private `SPL` subspell via `op146` (`p2 = 1`, target `2`).
+- Moves the original payload effects into the generated subspell (`range = 32767`, `spell_type = 0`),
+  remaps self-referencing `op318`/`op321`/`op324` immunity guards from the item resref to the
+  subspell resref, and clones AoE `PRO V1.0` projectiles into instant-arrival (`speed = 255`,
+  cleared travel animation/sound) projectiles so no duplicate missile flies from the shooter
+  (`SCORCHER` `109` is kept directly for `FLAM01`/`SECRET04`).
+
+### Component 371 — Challenge Mode Arrow Rebalance & Scarcity
+
+Rebalances *Arrows of Detonation* (`AROW06`, Option A) and restricts both *Arrows of Detonation*
+and *Arrows of Dispelling* (`AROW07`) across stores, areas, enemies, and random loot:
+- **`AROW06` overhaul (We Overwrite):** Non-magical shaft (`ench = 0`), single-target flaming arrow
+  projectile (`4` `ARROWFLM`, blocked/deflected by *Protection from Missiles* and *Physical Mirror*),
+  normal attack roll (`thac0 = 0`, no auto-hit), and `1d6` missile hit. Only on a real hit does
+  `op146` (`pw = 0`, `p2 = 1`) detonate `CBRAR06.SPL` using `CBRAR06.PRO` (`12-ft` / `192 px` radius,
+  friendly fire active), dealing `3d6` fire damage at `Power = 3` (blocked by *Minor Globe of
+  Invulnerability*, Save vs. Breath for half, bypasses Mirror Image) plus `DWTROLFI` check when present.
+- **Distribution:** `AROW06` is removed from mass stores and kept only as finite curated stock
+  (`RIBALD`: 2, `25SPELL`: 2), capped to `<= 2` in `BG0511`/`AR0511` and `BD5200` containers (`0`
+  elsewhere, swapped to `AROW08`/`AROW02`), capped to `<= 3` (`UNSTEALABLE` `0x02`, droppable on kill)
+  on enemy archers (`EA >= 31`), and seeded at ~2% (`AROW06*2`) in `RNDMAGIC.2DA` (`HIGH` / `HIGH_BG1`).
+  `AROW07` retains curated store stock (`HIGHHEDG` 2, `STO0703` 4, `BDSORCSC` 3, `SHOP05` 5, `RIBALD` 5,
+  `UDDROW25` 4, `25SPELL` 5), `<= 2` enemy archer drops (`0x02`), curated chest caps, and `AROW07*2`
+  in `RNDMAGIC.2DA`.
+
+

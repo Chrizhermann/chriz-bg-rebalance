@@ -1,7 +1,7 @@
 # BG Rebalance (`chriz-bg-rebalance`)
 
 Gameplay balance adjustments, spell and item fixes, True Time Stop, Round Clock, and
-class/kit revisions for **BG2:EE**, **EET**, **BG:EE/SoD**, and **IWD:EE** (**v0.8.16**).
+class/kit revisions for **BG2:EE**, **EET**, **BG:EE/SoD**, and **IWD:EE** (**v0.8.17**).
 Part of **[Chriz Easy BG](https://bg.chrizfader.org/collection)**.
 
 **[Rules & Balance](https://bg.chrizfader.org/rules)** · **[Chriz Easy BG](https://bg.chrizfader.org/collection)** · **[Latest Release](https://github.com/Chrizhermann/chriz-bg-rebalance/releases/latest)**
@@ -114,6 +114,7 @@ Install either standalone package *or* the matching component in the full instal
 | 301 | Cross-cutting | Emotion, Courage / Emotion, Hope — mutually exclusive beneficial emotions |
 | 302 | Cross-cutting | Flail of the Ages: save vs. breath against Slow; +5 allows Haste |
 | 303 | Cross-cutting | Fire Shield, Salamander & Elemental Transformation immunity to insect swarms |
+| 304 | Cross-cutting | Fix AoE & Scorcher ranged on-hit rider broadcast (`AROW06`, Frag/Scorcher/Flasher bolts, Fire Bullets, Searing Orb, Kuo-toan Bolt) |
 | 310 | Cross-cutting | EEex party physical resistance: half above 80%, 90% max (short immunities stay 100%) |
 | 320 | Cross-cutting | Combat clouds: 75% damage resistance instead of invulnerability |
 | 330 / 331 | Cross-cutting | Potion uniqueness: one active dose per type (`331` exempts Potions of Genius) |
@@ -122,7 +123,7 @@ Install either standalone package *or* the matching component in the full instal
 | 360 | Cross-cutting | EEex True Time Stop – fair Haste & Slow (2.7.3.0; standalone ZIP available) |
 | 361 | Cross-cutting | EEex Round Clock: credit world-time jumps toward personal cooldowns (standalone ZIP available) |
 | 370 | Cross-cutting | EEex Challenge Mode runtime: live-toggleable EEex tab, trap/Skull Trap/Wish/Time Stop/combat-reform/Balthazar persuasion enforcement & purity tracking |
-| 371 | Cross-cutting | Challenge Mode arrow scarcity: remove Arrows of Detonation (`AROW06`), make Arrows of Dispelling (`AROW07`) scarce and earned |
+| 371 | Cross-cutting | Challenge Mode arrow rebalance & scarcity: tactical 3d6 Arrows of Detonation (`AROW06`) and scarce, earned Arrows of Dispelling (`AROW07`) |
 | 400–409 | Class & kit | Cleric of Tempus: weapon training (`400`), Holy Power (`401`–`403`), Chaos of Battle (`404`), Divination toll (`405`), specialization APR (`406`/`407`/`409`), descriptions (`408`) |
 | 410 | Class & kit | Druids: axes & short bows; fighter/druids also long bows |
 | 411 | Class & kit | Alaghor of Clangeddin (Yeslick): cleric weapons + axes (Artisan's Kitpack + EEex) |

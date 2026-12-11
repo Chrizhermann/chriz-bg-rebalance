@@ -1,6 +1,6 @@
 BACKUP ~weidu_external/backup/cbr_ducal_palace~
 AUTHOR ~Christopher Hermann (github.com/Chrizhermann/chriz-bg-rebalance)~
-VERSION ~v0.8.16~
+VERSION ~v0.8.17~
 ALWAYS
   INCLUDE ~CBR_DUCAL_PALACE/lib/ducal_palace.tpa~
 END
