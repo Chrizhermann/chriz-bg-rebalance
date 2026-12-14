@@ -20,6 +20,7 @@ CBRCHM.OPTION_DEFAULTS = {
     TimeStopNoHostile = 0, -- Optional 2e RAW hard rule; never taints purity
     LockReformInCombat = 1,
     SyncArenaLocks = 1,
+    DungeonPursuit = 1,
     BlockBalthazarBargain = 1,
 }
 
@@ -119,6 +120,8 @@ local function _makeState()
         cachedCombatVal = nil,
         lastArenaApi = nil,
         lastArenaEnabled = nil,
+        lastCbrArnEnabled = nil,
+        lastCbrArnPursuit = nil,
         lastSyncedSaveKey = nil,
         lastSyncedSaveTick = nil,
     }
@@ -189,19 +192,42 @@ function CBRCHM.IsPurityEligible()
 end
 
 function CBRCHM._syncArena()
+    local st = CBRCHM._state
+    local wantLocks = CBRCHM.IsRuleActive("SyncArenaLocks")
+    local wantPursuit = CBRCHM.IsRuleActive("DungeonPursuit")
+
+    local cbrArn = _G.CBRARN
+    if type(cbrArn) == "table" and type(cbrArn.SetConfig) == "function" then
+        if st.lastCbrArnEnabled ~= wantLocks or st.lastCbrArnPursuit ~= wantPursuit then
+            local ok = pcall(cbrArn.SetConfig, wantLocks, wantPursuit)
+            if ok then
+                st.lastCbrArnEnabled = wantLocks
+                st.lastCbrArnPursuit = wantPursuit
+            end
+        end
+        -- When standalone Component 372 (CBRARN) owns Rule #24, keep BGSE arena.lua yielded.
+        local api = _G._bgseArenaApi
+        if api and (st.lastArenaApi ~= api or st.lastArenaEnabled ~= false) then
+            local ok = pcall(function() api:setEnabled(false) end)
+            if ok then
+                st.lastArenaApi = api
+                st.lastArenaEnabled = false
+            end
+        end
+        return
+    end
+
     local api = _G._bgseArenaApi
     if api then
-        local st = CBRCHM._state
-        local want = CBRCHM.IsRuleActive("SyncArenaLocks")
-        if st.lastArenaApi == api and st.lastArenaEnabled == want then
+        if st.lastArenaApi == api and st.lastArenaEnabled == wantLocks then
             return
         end
         local ok = pcall(function()
-            api:setEnabled(want)
+            api:setEnabled(wantLocks)
         end)
         if ok then
             st.lastArenaApi = api
-            st.lastArenaEnabled = want
+            st.lastArenaEnabled = wantLocks
         end
     end
 end
@@ -285,6 +311,8 @@ function CBRCHM.SetOption(key, val)
     st.cachedCombatTick = nil
     st.cachedCombatVal = nil
     st.lastArenaApi = nil
+    st.lastCbrArnEnabled = nil
+    st.lastCbrArnPursuit = nil
     st.lastSyncedSaveKey = nil
     if type(_G.Infinity_SetINIValue) == "function" then
         pcall(_G.Infinity_SetINIValue, "Challenge Mode", key, clean)
@@ -960,8 +988,10 @@ function CBRCHM._populateUiStrings()
         CBRCHM_TimeStopNoHostile_Desc = "Optional strict rule: prevent attacks and offensive spells targeting enemies during Time Stop.",
         CBRCHM_LockReformInCombat = "Block Reform Party in Combat",
         CBRCHM_LockReformInCombat_Desc = "Prevent removing or dismissing party members while in combat.",
-        CBRCHM_SyncArenaLocks = "Sync Combat Area Locks (BGSE)",
-        CBRCHM_SyncArenaLocks_Desc = "Forward Challenge Mode toggle to chriz-bg-script-engine encounter area locks when installed.",
+        CBRCHM_SyncArenaLocks = "Combat Exit Locks (Boss Arenas & Dungeons)",
+        CBRCHM_SyncArenaLocks_Desc = "Seal boss arenas during combat, lock core dungeon transitions for 1 round on contact, and hold open exits for 1 round after offensive actions or during incoming projectiles (drives Component 372 or BGSE fallback).",
+        CBRCHM_DungeonPursuit = "Dungeon Pursuit Through Doors (Native 0x200)",
+        CBRCHM_DungeonPursuit_Desc = "Optional immersion rule: allow enemies to pursue across curated interior dungeon transitions while keeping peaceful towns, hubs, and dragon lairs blocked. Does not affect run purity.",
         CBRCHM_BlockBalthazarBargain = "Block Balthazar Persuasion (Force Boss Fight)",
         CBRCHM_BlockBalthazarBargain_Desc = "Disable Ascension's peaceful persuasion and suicide exits in Amkethran so Balthazar must be fought.",
     }
@@ -1020,6 +1050,7 @@ CBRCHM._OPTION_IDS = {
     "CBRCHM_TimeStopNoHostile",
     "CBRCHM_LockReformInCombat",
     "CBRCHM_SyncArenaLocks",
+    "CBRCHM_DungeonPursuit",
     "CBRCHM_BlockBalthazarBargain",
 }
 
@@ -1055,6 +1086,7 @@ function CBRCHM.RegisterOptions()
         { id = "CBRCHM_TimeStopNoHostile",      key = "TimeStopNoHostile",      def = 0 },
         { id = "CBRCHM_LockReformInCombat",     key = "LockReformInCombat",     def = 1 },
         { id = "CBRCHM_SyncArenaLocks",         key = "SyncArenaLocks",         def = 1 },
+        { id = "CBRCHM_DungeonPursuit",         key = "DungeonPursuit",         def = 1 },
         { id = "CBRCHM_BlockBalthazarBargain",  key = "BlockBalthazarBargain",  def = 1 },
     }
     for _, item in ipairs(keys) do
@@ -1090,6 +1122,7 @@ function CBRCHM.RegisterOptions()
                 _entry("CBRCHM_BlockTimeStopChain"),
                 _entry("CBRCHM_TimeStopNoHostile"),
                 _entry("CBRCHM_SyncArenaLocks"),
+                _entry("CBRCHM_DungeonPursuit"),
             },
         }
     end)

@@ -381,6 +381,10 @@ Allies receive the tide as a bonus while enemies suffer an equal penalty for 5 r
 @371 = ~Challenge Mode arrow rebalance & scarcity: tactical 3d6 Arrows of Detonation and scarce, earned Arrows of Dispelling~
 @9390 = ~Challenge Mode arrow scarcity supports BG:EE, Siege of Dragonspear, BG2:EE or EET.~
 @9391 = ~Challenge Mode arrow rebalance & scarcity installed: Arrows of Detonation require a normal hit for a 12-ft 3d6 fire blast (Save vs. Breath for half, blocked by Minor Globe); both Detonation and Dispelling arrows limited to curated shops, chests, archer drops, and rare random loot.~
+@372 = ~Challenge Mode combat exit locks & dungeon pursuit: boss arena seals, 1-round core dungeon locks, open-exit attack/projectile guard, and curated native 0x200 pursuit (EEex, BG:EE / SoD / BG2:EE / EET 2.7.3.0)~
+@9392 = ~Challenge Mode combat exit locks support BG:EE, Siege of Dragonspear, BG2:EE or EET.~
+@9393 = ~Challenge Mode combat exit locks require EEex. Install EEex before this component.~
+@9394 = ~Challenge Mode combat exit locks (Rule #24) installed. Works standalone or synchronized with Component 370 (Options -> EEex Options -> Challenge Mode).~
 @3710 = ~This arrow carries a compact alchemical fire charge behind its head. Unlike an enchanted spell missile, the shaft itself is non-magical and must strike its target normally—missing or being deflected in flight prevents the capsule from igniting. Upon a successful hit, the charge detonates in a tight 12-foot fiery blast affecting all creatures in the area; protective globes such as Minor Globe of Invulnerability ward against the resulting fire wave.
 
 STATISTICS:
