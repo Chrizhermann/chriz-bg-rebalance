@@ -1,0 +1,21 @@
+// Component 372: Standalone Challenge Mode Rule #24 — Boss Arena & Core Dungeon
+// combat exit locks, open-exit offensive bind / projectile gate, and curated
+// native 0x200 dungeon pursuit (EEex, no BGSE dependency).
+DEFINE_ACTION_FUNCTION cbr_install_challenge_combat_locks
+  STR_VAR source_dir = ~chriz-bg-rebalance/lua~
+BEGIN
+  OUTER_SET cbr_arn_bgee_only = 0
+  ACTION_IF (GAME_IS ~bgee~) AND NOT (GAME_IS ~bg2ee eet~) BEGIN
+    OUTER_SET cbr_arn_bgee_only = 1
+  END
+
+  COPY ~%source_dir%/CBRARD.lua~   ~override/CBRARD.lua~
+    PATCH_IF cbr_arn_bgee_only = 1 BEGIN
+      REPLACE_TEXTUALLY EXACT_MATCH
+        ~CBRARD.BGEE_ONLY = CBRARD.BGEE_ONLY or false~
+        ~CBRARD.BGEE_ONLY = true~
+    END
+
+  COPY ~%source_dir%/CBRARN.lua~   ~override/CBRARN.lua~
+       ~%source_dir%/M_CBRARN.lua~ ~override/M_CBRARN.lua~
+END

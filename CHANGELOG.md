@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.8.18 — 2026-12-15
+
+- **Challenge Mode combat exit locks & dungeon pursuit (`372`, `cbr_challenge_combat_locks`):** Adds standalone EEex Rule #24 enforcement across BG:EE, SoD, BG2:EE, and EET (`2.7.3.0` + `EEex v1.3.1`, no `BGSE` required):
+  - **Boss Arenas:** Hard-seals verified trilogy boss exits — including `Type-1` script portals (`AR3015`, `AR3020`, `AR6110`) — from combat start until `0` living hostiles remain, preserving pre-existing `0x100` flags with a 15s (`225`-tick) anti-spam cooldown.
+  - **Core Dungeons:** Seals all `Type-2` transitions (plus listed Watcher's Keep portals) for 1 full round (`90` ticks) on combat/sight/offensive contact, refreshing continuously while engaged and unlocking after 1 round of calm so unseen wings never softlock.
+  - **Open Exits (Wilderness / Buildings):** Preserves Level-1 retreats without attacking, binds `LeaveArea` (`91`) / `LeaveAreaName` (`93`) for 1 round after offensive party actions (zero combat reset), and holds open exits via `CBRARN_ProjObserver` (`CProjectileBAM`) while hostile projectiles are airborne with exact live impact pruning over `m_lVertSortFlight` (36/24-tick safety ceiling).
+  - **Native `0x200` Pursuit Curation:** Blocks NPC pursuit out of boss arenas and into peaceful city/camp hubs, allows native pursuit across curated interior dungeon transitions when `DungeonPursuit` is enabled, restores exact original `0x200` bits on toggle OFF / `OnGameDestroyed`, and excludes `AR0028`, `AR0406`, and SoD mass battles.
+- **Challenge Mode live integration (`370`, `CBRCHM.lua`):** Synchronizes `372` (`CBRARN`) live under the master *Challenge Mode* and *Sync Arena Locks* toggles, adds the purity-safe *Dungeon Pursuit Through Doors* (`DungeonPursuit`, default ON) option, and yields `BGSE`'s `arena.lua` cleanly via `_G._cebgArenaLockOwner = "CBRARN"`.
+
 ## v0.8.17 — 2026-12-12
 
 - **AoE & Scorcher ranged on-hit rider fix (`304`, `cbr_aoe_ranged_rider_fix`):** Isolates the AoE/Scorcher blast payload via `op146 (p2=1)` -> instant-arrival `CBR304P*.PRO` (`speed=255`, cleared travel BAM/WAV, or native `SCORCHER` `109`) subspell (`CBR304*.SPL`, remapped `op318`/`321`/`324` self-guards) on `AROW06`, `FRAG01`, `SECRET03`, `FRAGSAP`, `FLAM01`, `SECRET04`, `BOLT07`, `BULL07`, `SORB`, and `KUOBOLT3` so shooter `op249` riders (such as Assassin *Poison Weapon*) apply only to the primary hit target instead of broadcasting across the AoE/Scorcher path. Supports BG:EE, SoD, BG2:EE, EET, and IWD:EE without EEex.

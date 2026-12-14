@@ -1,6 +1,6 @@
 BACKUP ~weidu_external/backup/chriz-bg-rebalance~
 AUTHOR ~Christopher Hermann (github.com/Chrizhermann/chriz-bg-rebalance)~
-VERSION ~v0.8.17~
+VERSION ~v0.8.18~
 
 // Load the tested transformation library and define one installer wrapper for
 // all Tempus Holy Power compatibility choices. WeiDU's backup namespace is
@@ -1654,3 +1654,10 @@ REQUIRE_PREDICATE (GAME_IS ~bgee bg2ee eet~) @9390
 INCLUDE ~chriz-bg-rebalance/lib/challenge_arrows_scarcity.tpa~
 LAF cbr_install_challenge_arrows_scarcity END
 PRINT @9391
+
+BEGIN @372 DESIGNATED 372 GROUP @1300 LABEL ~cbr_challenge_combat_locks~
+REQUIRE_PREDICATE (GAME_IS ~bgee bg2ee eet~) @9392
+REQUIRE_PREDICATE (FILE_EXISTS_IN_GAME ~M___EEex.lua~) @9393
+INCLUDE ~chriz-bg-rebalance/lib/challenge_combat_locks.tpa~
+LAF cbr_install_challenge_combat_locks END
+PRINT @9394
