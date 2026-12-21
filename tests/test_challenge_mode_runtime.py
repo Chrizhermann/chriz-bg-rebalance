@@ -705,6 +705,188 @@ class ChallengeModeRuntimeTests(unittest.TestCase):
             cbrchm.OnTick()
         self.assertEqual(scans_after_expire, scan_calls[0])
 
+    def test_15_options_purity_confirmation_modal_and_companion_sync(self):
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        g = lua.globals()
+        ini = {"Challenge Mode": {}}
+        globals_store = {}
+        portraits = {0: _Sprite(1, "Charname", ea=2)}
+        listeners = {"init": [], "destroy": [], "action": [], "tick": [], "trans": [], "menu_loaded": [], "menu_reloaded": []}
+        options_store = {}
+        tabs = []
+        widgets = {}
+        pushed = []
+        popped = []
+        evals = []
+        sync_log = {"czstl": [], "czql": [], "czsxp": [], "xpcap": [], "phys": [], "czstl_opt": []}
+
+        world = type("World", (), {"m_gameTime": 100})()
+        obj_game = type("Game", (), {"m_worldTime": world, "m_nCombatCounter": 0, "m_nTimeStopCaster": 0})()
+        g["_py_world"] = world
+        g["_py_game"] = obj_game
+        lua.execute("""
+        EngineGlobals = {
+            g_pBaldurChitin = {
+                m_pObjectGame = setmetatable({
+                    m_worldTime = setmetatable({}, { __index = function(_, k) return _py_world[k] end }),
+                }, { __index = function(_, k) return _py_game[k] end })
+            }
+        }
+        """)
+        g["EEex_Active"] = True
+        g["uiStrings"] = lua.table()
+        g["_py_doFile"] = lambda name: lua.execute((LUA_DIR / f"{name}.lua").read_text(encoding="utf-8"))
+        g["_py_getIni"] = lambda sec, key, default: ini.get(sec, {}).get(key, default)
+        g["_py_getIniStr"] = lambda sec, key, default: "en_US"
+        g["_py_setIni"] = lambda sec, key, val: ini.setdefault(sec, {}).__setitem__(key, val)
+        g["_py_display"] = lambda s: None
+        g["_py_inCutscene"] = lambda: False
+        g["_py_band"] = lambda a, b: int(a) & int(b)
+        g["_py_getGlobal"] = lambda k: globals_store.get(k, 0)
+        g["_py_setGlobal"] = lambda k, v: globals_store.__setitem__(k, v)
+        g["_py_getPortrait"] = lambda idx: portraits.get(int(idx))
+        g["_py_getEA"] = lambda s: s.m_typeAI.m_EnemyAlly
+        g["_py_udToPtr"] = lambda o: id(o) if o is not None else 0
+        g["_py_evalMenu"] = lambda s: (evals.append(s), True)[1]
+        g["_py_pushMenu"] = lambda n: pushed.append(n)
+        g["_py_popMenu"] = lambda n: popped.append(n)
+        g["_py_optRegister"] = lambda oid, opt: options_store.__setitem__(oid, opt)
+        g["_py_optGet"] = lambda oid: options_store.get(oid)
+        g["_py_optAddTab"] = lambda label, fn: tabs.append((label, fn))
+        g["_py_addInit"] = lambda fn: listeners["init"].append(fn)
+        g["_py_addDestroy"] = lambda fn: listeners["destroy"].append(fn)
+        g["_py_addAction"] = lambda fn: listeners["action"].append(fn)
+        g["_py_addTick"] = lambda fn: listeners["tick"].append(fn)
+        g["_py_addTrans"] = lambda fn: listeners["trans"].append(fn)
+        g["_py_addMenuLoaded"] = lambda fn: listeners["menu_loaded"].append(fn)
+        g["_py_addMenuReloaded"] = lambda fn: listeners["menu_reloaded"].append(fn)
+        g["_py_recordWidget"] = lambda o: widgets.__setitem__(len(widgets), o)
+        g["_py_sync"] = lambda k, v, extra=None: sync_log[k].append((v, extra))
+
+        lua.execute("""
+        function Infinity_DoFile(n) return _py_doFile(n) end
+        function Infinity_GetINIValue(s, k, d) return _py_getIni(s, k, d) end
+        function Infinity_GetINIString(s, k, d) return _py_getIniStr(s, k, d) end
+        function Infinity_SetINIValue(s, k, v) return _py_setIni(s, k, v) end
+        function Infinity_DisplayString(s) return _py_display(s) end
+        function Infinity_GetInCutsceneMode() return _py_inCutscene() end
+        function EEex_Menu_Eval(s) return _py_evalMenu(s) end
+        function Infinity_PushMenu(n) return _py_pushMenu(n) end
+        function Infinity_PopMenu(n) return _py_popMenu(n) end
+        function EEex_BAnd(a, b) return _py_band(a, b) end
+        function EEex_GameState_GetGlobalInt(k) return _py_getGlobal(k) end
+        function EEex_GameState_SetGlobalInt(k, v) return _py_setGlobal(k, v) end
+        function EEex_Sprite_GetInPortrait(i) return _py_getPortrait(i) end
+        function EEex_Sprite_GetEA(s) return _py_getEA(s) end
+        function EEex_UDToPtr(o) return _py_udToPtr(o) end
+        EEex_Options_Private_Storage = {}
+        EEex_Options_Private_Storage.__index = EEex_Options_Private_Storage
+        function EEex_Options_Private_Storage:canReadEarly() return false end
+        EEex_Options_Option = {}
+        EEex_Options_Option.__index = EEex_Options_Option
+        function EEex_Options_Option.new(o) return setmetatable(o or {}, EEex_Options_Option) end
+        function EEex_Options_Option:_getDefault() return self.default end
+        function EEex_Options_Option:_read() return self.storage:read(self) end
+        function EEex_Options_Option:_getWorkingValue() return self._workingValue end
+        function EEex_Options_Option:_setWorkingValue(v) self._workingValue = v end
+        function EEex_Options_Option:_set(val, fromRead)
+            self._workingValue = val
+            if not fromRead then self.storage:write(self, val) end
+        end
+        EEex_Options_ToggleType = { new = function() return {} end }
+        EEex_Options_ToggleWidget = { new = function(o) local w = o or {}; _py_recordWidget(w); return w end }
+        EEex_Options_ClampedAccessor = { new = function(o) return o end }
+        EEex_Options_DisplayEntry = { new = function(o) return o end }
+        function EEex_Options_Register(i, o) return _py_optRegister(i, o) end
+        function EEex_Options_Get(i) return _py_optGet(i) end
+        function EEex_Options_AddTab(l, f) return _py_optAddTab(l, f) end
+        function EEex_GameState_AddInitializedListener(f) return _py_addInit(f) end
+        function EEex_GameState_AddDestroyedListener(f) return _py_addDestroy(f) end
+        function EEex_Action_AddSpriteStartedActionListener(f) return _py_addAction(f) end
+        function EEex_Opcode_AddDeferredListsResolvedListener(f) return _py_addTick(f) end
+        function EEex_Menu_AddTranslationLoadedListener(f) return _py_addTrans(f) end
+        function EEex_Menu_AddAfterMainFileLoadedListener(f) return _py_addMenuLoaded(f) end
+        function EEex_Menu_AddAfterMainFileReloadedListener(f) return _py_addMenuReloaded(f) end
+        CZSTL = { SetEnabled = function(v, fromSync) _py_sync("czstl", v, fromSync) end }
+        CZCombatQuickLoot = { SetEnabled = function(v) _py_sync("czql", v) end }
+        CZSpellLearnXP = { SetEnabled = function(v) _py_sync("czsxp", v) end }
+        CBRPhysRes = { SetEnabled = function(v) _py_sync("phys", v) end }
+        function CBMBank_OnCapToggleChanged(v) _py_sync("xpcap", v) end
+        """)
+        lua.execute((LUA_DIR / "M_CBRCHM.lua").read_text(encoding="utf-8"))
+        for fn in listeners["init"]:
+            fn()
+        cbrchm = g["CBRCHM"]
+        cols = tabs[0][1]()
+        self.assertEqual(8, len(cols[1]))
+        self.assertEqual(7, len(cols[2]))
+        self.assertEqual(15, len(cbrchm._OPTION_IDS))
+        self.assertEqual(12, len(cbrchm.CORE_PURITY_KEYS))
+        cbrchm.OnTick()
+        self.assertEqual(1, globals_store["CEBG_CHALLENGE_PURE"])
+        self.assertEqual(0, globals_store.get("CEBG_CHALLENGE_TAINTED", 0))
+        self.assertEqual((1, True), sync_log["czstl"][-1])
+        self.assertEqual((1, None), sync_log["czql"][-1])
+        self.assertEqual((1, None), sync_log["czsxp"][-1])
+        self.assertEqual((True, None), sync_log["xpcap"][-1])
+        self.assertEqual((True, None), sync_log["phys"][-1])
+
+        # Turning off optional non-tainting toggle skips confirmation prompt.
+        self.assertFalse(cbrchm.ShouldConfirmTaint("BlockWands", 1))
+        self.assertFalse(cbrchm.ShouldConfirmTaint("TimeStopNoHostile", 1))
+        self.assertFalse(cbrchm.ShouldConfirmTaint("DungeonPursuit", 1))
+
+        # Turning off any of the 5 new core switches on an untainted save triggers prompt.
+        for key in ("NoCombatQuickLoot", "OncePerSpellLearnXP", "ChapterXpCaps", "PhysicalResCap", "StoreVigilance"):
+            self.assertTrue(cbrchm.ShouldConfirmTaint(key, 1), key)
+            self.assertFalse(cbrchm.ShouldConfirmTaint(key, 0), key)
+
+        # Title screen (no active portrait) never triggers prompt.
+        portraits.clear()
+        self.assertFalse(cbrchm.ShouldConfirmTaint("ChapterXpCaps", 1))
+        portraits[0] = _Sprite(1, "Charname", ea=2)
+
+        # Cancel keeps PURE=1 and toggle=1.
+        g["_py_onToggle"] = lambda: (toggled.append("yes"), cbrchm.SetOption("ChapterXpCaps", 0))
+        toggled = []
+        warning = cbrchm.MakePurityToggleWarning("ChapterXpCaps", lua.eval("function() return 1 end"))
+        do_toggle = lua.eval("function() _py_onToggle() end")
+        self.assertTrue(warning(do_toggle))
+        self.assertEqual(["CBRCHM_TAINT_CONFIRM"], pushed)
+        self.assertEqual(1, len(evals))
+        cbrchm.OnConfirmTaintNo()
+        self.assertEqual(["CBRCHM_TAINT_CONFIRM"], popped)
+        self.assertEqual([], toggled)
+        self.assertEqual(1, cbrchm.GetOption("ChapterXpCaps"))
+        self.assertEqual(1, globals_store["CEBG_CHALLENGE_PURE"])
+
+        # Confirm executes toggle, syncs companion OFF, and stamps TAINTED=1 permanently.
+        self.assertTrue(warning(do_toggle))
+        cbrchm.OnConfirmTaintYes()
+        self.assertEqual(["yes"], toggled)
+        self.assertEqual(0, cbrchm.GetOption("ChapterXpCaps"))
+        self.assertEqual((False, None), sync_log["xpcap"][-1])
+        self.assertFalse(g["CBMBank_ChallengeCapActive"])
+        self.assertEqual(0, globals_store["CEBG_CHALLENGE_PURE"])
+        self.assertEqual(1, globals_store["CEBG_CHALLENGE_TAINTED"])
+
+        # Already-tainted save does not prompt again.
+        self.assertFalse(cbrchm.ShouldConfirmTaint("StoreVigilance", 1))
+        cbrchm.SetOption("StoreVigilance", 0)
+        self.assertEqual((0, True), sync_log["czstl"][-1])
+        cbrchm.SetOption("NoCombatQuickLoot", 0)
+        self.assertEqual((0, None), sync_log["czql"][-1])
+        cbrchm.SetOption("OncePerSpellLearnXP", 0)
+        self.assertEqual((0, None), sync_log["czsxp"][-1])
+        cbrchm.SetOption("PhysicalResCap", 0)
+        self.assertEqual((False, None), sync_log["phys"][-1])
+
+        # Reload/destroy resets taintConfirmedInSession.
+        for fn in listeners["destroy"]:
+            fn()
+        self.assertFalse(cbrchm._state.taintConfirmedInSession)
+        self.assertIsNone(cbrchm._state.pendingToggleFn)
+
 
 if __name__ == "__main__":
     unittest.main()
