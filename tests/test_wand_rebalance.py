@@ -37,14 +37,15 @@ def _wand_itm(abilities, *, usability=0x20625e80, price=9000):
     return ItmFile(abilities=tuple(abilities), header_raw=bytes(hdr)).to_bytes()
 
 
-def _wand_ab(*, target=4, speed=0, charges=50, depletion=1, effects=()):
+def _wand_ab(*, target=4, speed=0, charges=50, depletion=1, projectile=1, icon="", effects=()):
     raw = bytearray(56)
     raw[0] = 3
     raw[2] = 3
     raw[12] = target
     struct.pack_into("<HH", raw, 0x12, speed, 0)
     struct.pack_into("<HH", raw, 0x22, charges, depletion)
-    return ItmAbility(effects=tuple(effects), raw=bytes(raw))
+    struct.pack_into("<H", raw, 0x2a, projectile)
+    return ItmAbility(effects=tuple(effects), icon=icon, raw=bytes(raw))
 
 
 class WandRebalanceTests(unittest.TestCase):
@@ -57,29 +58,61 @@ class WandRebalanceTests(unittest.TestCase):
 
     def _base_resources(self, *, sr_summons=True, include_bcs=False):
         res = {
-            "SPELL.IDS": b"IDS V1.0\n",
+            "SPELL.IDS": (
+                b"IDS V1.0\n"
+                b"2107 WIZARD_FRIENDS\n"
+                b"2216 WIZARD_DECASTAVE\n"
+                b"2309 WIZARD_MONSTER_SUMMONING_1\n"
+                b"2407 WIZARD_MONSTER_SUMMONING_2\n"
+                b"2423 WIZARD_SPIDER_SPAWN\n"
+                b"2504 WIZARD_MONSTER_SUMMONING_3\n"
+                + (b"2610 WIZARD_MONSTER_SUMMONING_4\n" if sr_summons else b"")
+            ),
+            # Distractor vanilla spells that must NEVER be mistaken for Monster Summoning!
+            "SPWI107.SPL": SplFile(abilities=(SplAbility(required_level=1, target=5, projectile=1, effects=()),)).to_bytes(),
+            "SPWI216.SPL": SplFile(abilities=(SplAbility(required_level=1, target=5, projectile=1, effects=()),)).to_bytes(),
+            "SPWI423.SPL": SplFile(abilities=(SplAbility(required_level=1, target=4, projectile=1, effects=()),)).to_bytes(),
             "SPWI304.SPL": SplFile(abilities=(SplAbility(required_level=1, target=4, projectile=38, effects=()),)).to_bytes(),
             "SPWI112.SPL": SplFile(abilities=(SplAbility(required_level=1, target=1, projectile=1, effects=()),)).to_bytes(),
             "SPWI308.SPL": SplFile(abilities=(SplAbility(required_level=1, target=1, projectile=1, effects=()),)).to_bytes(),
             "SPWI116.SPL": SplFile(abilities=(SplAbility(required_level=1, target=4, projectile=158, effects=()),)).to_bytes(),
             "SPWI502.SPL": SplFile(abilities=(SplAbility(required_level=1, target=4, projectile=158, effects=()),)).to_bytes(),
             "M___EEex.lua": b"-- EEex\n",
-            "WAND04.ITM": _wand_itm([_wand_ab(target=1, charges=100, effects=(
+            "WAND02.ITM": _wand_itm([_wand_ab(target=4, charges=100, projectile=170, effects=(SplEffect(opcode=24, target=2, duration=60),))]),
+            "WAND03.ITM": _wand_itm([_wand_ab(target=1, charges=100, projectile=37, effects=(SplEffect(opcode=12, target=2, parameter1=1, dice_number=1, dice_size=4),))]),
+            "WAND12_.ITM": _wand_itm([_wand_ab(target=1, charges=100, projectile=37, effects=(SplEffect(opcode=12, target=2, parameter1=1, dice_number=1, dice_size=4),))]),
+            "WAND04.ITM": _wand_itm([_wand_ab(target=1, charges=100, projectile=48, effects=(
                 SplEffect(opcode=324, target=2, parameter1=128, parameter2=110, resource="WAND04"),
                 SplEffect(opcode=45, target=2, duration=60, save_type=8, save_bonus=-4),
             ))]),
             "WAND05.ITM": _wand_itm([
-                _wand_ab(target=1, charges=50, effects=(SplEffect(opcode=12, target=2, parameter1=6, dice_number=6, dice_size=5),)),
-                _wand_ab(target=4, charges=50, effects=(SplEffect(opcode=12, target=2, parameter1=6, dice_number=6, dice_size=6, save_type=2, special=0x100),)),
+                _wand_ab(target=4, charges=50, projectile=234, icon="ICONFB", effects=(SplEffect(opcode=12, target=2, parameter1=6, dice_number=6, dice_size=6, save_type=2, special=0x100),)),
+                _wand_ab(target=1, charges=50, projectile=109, icon="ICONSC", effects=(SplEffect(opcode=12, target=2, parameter1=6, dice_number=6, dice_size=5),)),
             ], price=8500),
-            "WAND08.ITM": _wand_itm([_wand_ab(target=4, charges=100, effects=(SplEffect(opcode=39, target=2, duration=120),))], usability=0),
-            "WAND10.ITM": _wand_itm([_wand_ab(target=4, charges=50, effects=(SplEffect(opcode=127, target=2, parameter1=48, duration=120),))]),
+            "WAND06.ITM": _wand_itm([_wand_ab(target=1, charges=100, projectile=250, effects=(SplEffect(opcode=12, target=2, dice_number=8, dice_size=6),))]),
+            "WAND07.ITM": _wand_itm([_wand_ab(target=1, charges=50, projectile=40, effects=(SplEffect(opcode=12, target=2, dice_number=6, dice_size=6),))]),
+            "WAND08.ITM": _wand_itm([_wand_ab(target=4, charges=100, projectile=170, effects=(SplEffect(opcode=39, target=2, duration=120),))], usability=0),
+            "WAND09.ITM": _wand_itm([_wand_ab(target=1, charges=100, projectile=219, effects=(SplEffect(opcode=146, target=2, parameter2=1, resource="SPINHUMR"),))]),
+            "WAND10.ITM": _wand_itm([_wand_ab(target=4, charges=50, projectile=1, effects=(SplEffect(opcode=127, target=2, parameter1=48, duration=120),))]),
+            "WAND11.ITM": _wand_itm([_wand_ab(target=1, charges=100, projectile=1, effects=(SplEffect(opcode=12, target=2, dice_number=8, dice_size=6),))]),
+            "WAND13.ITM": _wand_itm([_wand_ab(target=4, charges=50, projectile=187, effects=(SplEffect(opcode=12, target=2, dice_number=1, dice_size=10),))]),
+            "WAND14.ITM": _wand_itm([_wand_ab(target=4, charges=50, projectile=64, effects=(SplEffect(opcode=109, target=2, duration=6),))]),
             "WAND18.ITM": _wand_itm([
-                _wand_ab(target=1, charges=6, effects=(SplEffect(opcode=146, target=2, parameter2=1, resource="SPWI513"),)),
-                _wand_ab(target=1, charges=5, effects=(SplEffect(opcode=146, target=2, parameter2=1, resource="dw#wndss"),)),
+                _wand_ab(target=1, charges=6, projectile=0, effects=(SplEffect(opcode=146, target=2, power=5, parameter2=1, resist_dispel=1, resource="SPWI513"),)),
+                _wand_ab(target=1, charges=5, projectile=0, effects=(SplEffect(opcode=146, target=2, power=6, parameter2=1, resist_dispel=1, resource="dw#wndss"),)),
             ]),
-            "WAND19.ITM": _wand_itm([_wand_ab(target=1, charges=8, effects=(SplEffect(opcode=74, target=2, duration=60),))], usability=0),
-            "IRENBRCH.ITM": _wand_itm([_wand_ab(target=1, charges=6, depletion=3, effects=(SplEffect(opcode=221, target=2, parameter1=9),))]),
+            "WAND19.ITM": _wand_itm([_wand_ab(target=1, charges=8, projectile=52, effects=(SplEffect(opcode=74, target=2, duration=60),))], usability=0),
+            "IRENBRCH.ITM": _wand_itm([_wand_ab(target=1, charges=6, depletion=3, projectile=55, effects=(
+                SplEffect(opcode=324, target=2, resource="IRENBRCH"),
+                SplEffect(opcode=221, target=2, parameter1=9),
+            ))]),
+            "IRENPRCE.ITM": _wand_itm([_wand_ab(target=1, charges=5, depletion=3, projectile=221, effects=(SplEffect(opcode=230, target=2, parameter1=8),))]),
+            "BDWAND01.ITM": _wand_itm([_wand_ab(target=4, charges=5, depletion=1, projectile=1, effects=(SplEffect(opcode=331, target=1, resource="CWELEMW"),))]),
+            "OHNWAND1.ITM": _wand_itm([_wand_ab(target=1, charges=5, depletion=1, projectile=48, effects=(SplEffect(opcode=146, target=2, parameter2=1, resource="OHNWAND1"),))]),
+            "OHNWAND1.SPL": SplFile(abilities=(SplAbility(required_level=1, target=1, projectile=1, effects=()),)).to_bytes(),
+            "SPWI215.SPL": SplFile(abilities=(SplAbility(required_level=1, target=4, projectile=64, effects=()),)).to_bytes(),
+            "SPWI415.SPL": SplFile(abilities=(SplAbility(required_level=1, target=1, projectile=47, effects=()),)).to_bytes(),
+            "SPWI503.SPL": SplFile(abilities=(SplAbility(required_level=1, target=4, projectile=250, effects=()),)).to_bytes(),
             # Whitelisted item (must remain untouched!)
             "MISC5C.ITM": _wand_itm([_wand_ab(target=1, charges=1, effects=(SplEffect(opcode=112, target=2),))], price=50000),
             # Stores (STO V1.0 sale-entry tail = 20 bytes: exp, c1, c2, c3, flags, stock, infinite)
@@ -107,7 +140,7 @@ class WandRebalanceTests(unittest.TestCase):
             "IMOEN2.CRE": _cre([("WAND03", 10, 0)], ea=2),
         }
         if sr_summons:
-            for sp in ("SPWI107", "SPWI216", "SPWI309", "SPWI423"):
+            for sp in ("SPWI309", "SPWI407", "SPWI504", "SPWI610"):
                 res[f"{sp}.SPL"] = SplFile(abilities=(SplAbility(required_level=1, target=4, projectile=1, effects=()),)).to_bytes()
         else:
             for sp in ("SPWI309", "SPWI407", "SPWI504"):
@@ -141,12 +174,12 @@ class WandRebalanceTests(unittest.TestCase):
         self.assertEqual((LUA_DIR / "CBRWND.lua").read_bytes(), snap["CBRWND.LUA"])
         self.assertEqual((LUA_DIR / "M_CBRWND.lua").read_bytes(), snap["M_CBRWND.LUA"])
 
-        # 4 Monster Summoning tiers (SR mode: SPWI107 / 216 / 309 / 423)
+        # 4 Monster Summoning tiers resolved via SPELL.IDS (never SPWI107 Friends / SPWI216 Decastave / SPWI423 Spider Spawn)
         for itm, exp_spl, exp_chg in (
-            ("CBRWNM1.ITM", "SPWI107", 3),
-            ("CBRWNM2.ITM", "SPWI216", 2),
-            ("WAND10.ITM", "SPWI309", 2),
-            ("CBRWNM4.ITM", "SPWI423", 2),
+            ("CBRWNM1.ITM", "SPWI309", 3),
+            ("CBRWNM2.ITM", "SPWI407", 2),
+            ("WAND10.ITM", "SPWI504", 2),
+            ("CBRWNM4.ITM", "SPWI610", 2),
         ):
             obj = ItmFile.from_bytes(snap[itm])
             ab = obj.abilities[0]
@@ -155,34 +188,80 @@ class WandRebalanceTests(unittest.TestCase):
             fx = ab.effects[0]
             self.assertEqual((148, 0, exp_spl), (fx.opcode, fx.parameter2, fx.resource.upper()))
 
-        # 2 Paralyzation tiers (no -4 penalty!)
+        # Every single op146/op148 wand must clear ITM ability projectile to 1 (None) and power/rd to 0
+        # so the engine never double-fires an instant projectile or bounces op146 on Spell Turning.
+        for wand_name in (
+            "WAND02.ITM", "WAND03.ITM", "WAND12_.ITM", "WAND04.ITM", "CBRWN04L.ITM",
+            "WAND05.ITM", "WAND06.ITM", "WAND07.ITM", "WAND08.ITM", "WAND09.ITM",
+            "WAND10.ITM", "CBRWNM1.ITM", "CBRWNM2.ITM", "CBRWNM4.ITM", "WAND11.ITM",
+            "WAND13.ITM", "WAND14.ITM", "WAND18.ITM", "WAND19.ITM",
+            "IRENBRCH.ITM", "IRENPRCE.ITM", "BDWAND01.ITM", "OHNWAND1.ITM",
+        ):
+            obj = ItmFile.from_bytes(snap[wand_name])
+            for ab_idx, ab in enumerate(obj.abilities):
+                proj = struct.unpack_from("<H", ab.raw, 0x2a)[0]
+                spd = struct.unpack_from("<H", ab.raw, 0x12)[0]
+                self.assertEqual(1, proj, f"{wand_name} ab[{ab_idx}] kept stale projectile {proj}")
+                self.assertEqual(0, spd, f"{wand_name} ab[{ab_idx}] expected item speed 0")
+                for fx in ab.effects:
+                    if fx.opcode in (146, 148):
+                        self.assertEqual((0, 0, 0), (fx.power, fx.parameter2, fx.resist_dispel),
+                                         f"{wand_name} ab[{ab_idx}] wrapper op{fx.opcode} must have pw=0,p2=0,rd=0")
+
+        # 2 Paralyzation tiers (no -4 penalty; Lesser uses GENERAL=HUMANOID p2=3; helper SPLs carry proj=48)
         lesser_p = ItmFile.from_bytes(snap["CBRWN04L.ITM"])
         self.assertEqual(3, struct.unpack_from("<H", lesser_p.abilities[0].raw, 0x22)[0])
         self.assertEqual((146, 0, "CBRWN04P"), (lesser_p.abilities[0].effects[0].opcode, lesser_p.abilities[0].effects[0].parameter2, lesser_p.abilities[0].effects[0].resource.upper()))
         cbrwn04p = SplFile.from_bytes(snap["CBRWN04P.SPL"])
-        self.assertEqual(4, struct.unpack_from("<H", cbrwn04p.abilities[0].raw, 0x12)[0])
-        self.assertEqual(0, cbrwn04p.abilities[0].effects[0].save_bonus)
+        self.assertEqual((4, 48), (struct.unpack_from("<H", cbrwn04p.abilities[0].raw, 0x12)[0], cbrwn04p.abilities[0].projectile))
+        self.assertEqual((175, 1, 3, 0), (cbrwn04p.abilities[0].effects[0].opcode, cbrwn04p.abilities[0].effects[0].parameter1, cbrwn04p.abilities[0].effects[0].parameter2, cbrwn04p.abilities[0].effects[0].save_bonus))
 
         greater_p = ItmFile.from_bytes(snap["WAND04.ITM"])
         self.assertEqual((146, 0, "CBRWN04M"), (greater_p.abilities[0].effects[0].opcode, greater_p.abilities[0].effects[0].parameter2, greater_p.abilities[0].effects[0].resource.upper()))
         cbrwn04m = SplFile.from_bytes(snap["CBRWN04M.SPL"])
-        self.assertEqual(5, struct.unpack_from("<H", cbrwn04m.abilities[0].raw, 0x12)[0])
+        self.assertEqual((5, 48), (struct.unpack_from("<H", cbrwn04m.abilities[0].raw, 0x12)[0], cbrwn04m.abilities[0].projectile))
         stun = [e for e in cbrwn04m.abilities[0].effects if e.opcode == 45][0]
         self.assertEqual((1, 0, 24), (stun.save_type, stun.save_bonus, stun.duration))
         self.assertTrue(any(e.opcode == 324 and e.resource.upper() == "CBRWN04M" for e in cbrwn04m.abilities[0].effects))
 
-        # WAND05 Fireball = 5d6, zero flat bonus, Save vs Breath for half, real op148 p2=0
+        # WAND05 Fireball = 5d6, zero flat bonus, Save vs Breath for half + BIT24, real op148 p2=0, icons preserved
         w05 = ItmFile.from_bytes(snap["WAND05.ITM"])
         self.assertEqual(4, struct.unpack_from("<H", w05.abilities[0].raw, 0x22)[0])
         self.assertEqual((148, 0, "CBRWN05A"), (w05.abilities[0].effects[0].opcode, w05.abilities[0].effects[0].parameter2, w05.abilities[0].effects[0].resource.upper()))
+        self.assertEqual(b"ICONFB", w05.abilities[0].raw[4:12].split(b"\0", 1)[0])
+        self.assertEqual(b"ICONSC", w05.abilities[1].raw[4:12].split(b"\0", 1)[0])
         fb = SplFile.from_bytes(snap["CBRWN05A.SPL"])
         self.assertEqual((3, 38), (struct.unpack_from("<H", fb.abilities[0].raw, 0x12)[0], fb.abilities[0].projectile))
         fb_dmg = fb.abilities[0].effects[0]
-        self.assertEqual((12, 0, 5, 6, 2, 0, 0x100), (fb_dmg.opcode, fb_dmg.parameter1, fb_dmg.dice_number, fb_dmg.dice_size, fb_dmg.save_type, fb_dmg.save_bonus, fb_dmg.special))
+        self.assertEqual((12, 0, 5, 6, 0x01000002, 0, 0x100), (fb_dmg.opcode, fb_dmg.parameter1, fb_dmg.dice_number, fb_dmg.dice_size, fb_dmg.save_type, fb_dmg.save_bonus, fb_dmg.special))
 
-        # IRENBRCH daily-recharge bug fixed (dep=1, max 2), WAND08/19 arcane usability restored, WAND18 preserves targets with p2=0
+        # WAND06 Frost uses point-targeted op148 -> CBRWN06 (target=4, proj=250, BIT24) so CONECOLD never hits PointInCone NaN
+        w06 = ItmFile.from_bytes(snap["WAND06.ITM"])
+        self.assertEqual(4, w06.abilities[0].raw[12])
+        self.assertEqual((148, 1, 0, 0, "CBRWN06"), (w06.abilities[0].effects[0].opcode, w06.abilities[0].effects[0].target, w06.abilities[0].effects[0].power, w06.abilities[0].effects[0].parameter2, w06.abilities[0].effects[0].resource.upper()))
+        frost = SplFile.from_bytes(snap["CBRWN06.SPL"])
+        self.assertEqual((4, 4, 250), (frost.abilities[0].raw[12], struct.unpack_from("<H", frost.abilities[0].raw, 0x12)[0], frost.abilities[0].projectile))
+        self.assertEqual(0x01000002, frost.abilities[0].effects[0].save_type)
+
+        # WAND11 Heavens includes Flame Strike VFX; WAND19 Cursing SPL carries proj=52
+        hv = SplFile.from_bytes(snap["CBRWN11.SPL"])
+        self.assertTrue(any(e.opcode == 215 and e.resource.upper() == "SPFLAST2" for e in hv.abilities[0].effects))
+        self.assertEqual(52, SplFile.from_bytes(snap["CBRWN19.SPL"]).abilities[0].projectile)
+
+        # Direct-effect wands (IRENBRCH, IRENPRCE, BDWAND01) wrapped into real speed>0 helper SPLs; OHNWAND1 wrapped via CBRWOHN1
         ir = ItmFile.from_bytes(snap["IRENBRCH.ITM"])
         self.assertEqual((2, 1), struct.unpack_from("<HH", ir.abilities[0].raw, 0x22))
+        self.assertEqual((146, 0, "CBRWIBR"), (ir.abilities[0].effects[0].opcode, ir.abilities[0].effects[0].parameter2, ir.abilities[0].effects[0].resource.upper()))
+        ibr_spl = SplFile.from_bytes(snap["CBRWIBR.SPL"])
+        self.assertEqual((5, 55), (struct.unpack_from("<H", ibr_spl.abilities[0].raw, 0x12)[0], ibr_spl.abilities[0].projectile))
+        self.assertTrue(any(e.opcode == 324 and e.resource.upper() == "CBRWIBR" for e in ibr_spl.abilities[0].effects))
+        self.assertEqual((146, 0, "CBRWIPR"), (ItmFile.from_bytes(snap["IRENPRCE.ITM"]).abilities[0].effects[0].opcode, ItmFile.from_bytes(snap["IRENPRCE.ITM"]).abilities[0].effects[0].parameter2, ItmFile.from_bytes(snap["IRENPRCE.ITM"]).abilities[0].effects[0].resource.upper()))
+        self.assertEqual((5, 221), (struct.unpack_from("<H", SplFile.from_bytes(snap["CBRWIPR.SPL"]).abilities[0].raw, 0x12)[0], SplFile.from_bytes(snap["CBRWIPR.SPL"]).abilities[0].projectile))
+        self.assertEqual((148, 0, "CBRWBD1"), (ItmFile.from_bytes(snap["BDWAND01.ITM"]).abilities[0].effects[0].opcode, ItmFile.from_bytes(snap["BDWAND01.ITM"]).abilities[0].effects[0].parameter2, ItmFile.from_bytes(snap["BDWAND01.ITM"]).abilities[0].effects[0].resource.upper()))
+        self.assertEqual(6, struct.unpack_from("<H", SplFile.from_bytes(snap["CBRWBD1.SPL"]).abilities[0].raw, 0x12)[0])
+        self.assertEqual((146, 0, "CBRWOHN1"), (ItmFile.from_bytes(snap["OHNWAND1.ITM"]).abilities[0].effects[0].opcode, ItmFile.from_bytes(snap["OHNWAND1.ITM"]).abilities[0].effects[0].parameter2, ItmFile.from_bytes(snap["OHNWAND1.ITM"]).abilities[0].effects[0].resource.upper()))
+        self.assertEqual((3, 48), (struct.unpack_from("<H", SplFile.from_bytes(snap["CBRWOHN1.SPL"]).abilities[0].raw, 0x12)[0], SplFile.from_bytes(snap["CBRWOHN1.SPL"]).abilities[0].projectile))
+
         self.assertEqual(0x20625e80, struct.unpack_from("<I", snap["WAND08.ITM"], 0x1e)[0])
         self.assertEqual(0x20625e80, struct.unpack_from("<I", snap["WAND19.ITM"], 0x1e)[0])
         w18 = ItmFile.from_bytes(snap["WAND18.ITM"])
@@ -226,8 +305,36 @@ class WandRebalanceTests(unittest.TestCase):
         restored = g.snapshot()
         for k, orig in g.original.items():
             self.assertEqual(orig, restored[k], f"{k} differed after uninstall")
-        for created in ("CBRWNM1.ITM", "CBRWNM2.ITM", "CBRWNM4.ITM", "CBRWN04L.ITM", "CBRWN05A.SPL", "CBRWND.LUA"):
+        for created in ("CBRWNM1.ITM", "CBRWNM2.ITM", "CBRWNM4.ITM", "CBRWN04L.ITM", "CBRWN05A.SPL", "CBRWIBR.SPL", "CBRWIPR.SPL", "CBRWBD1.SPL", "CBRWOHN1.SPL", "CBRWND.LUA"):
             self.assertNotIn(created, restored)
+
+    def test_vanilla_direct_wand18_wraps_into_helper_spls_and_reinstall_idempotent(self):
+        res = self._base_resources(sr_summons=False, include_bcs=False)
+        res["WAND18.ITM"] = _wand_itm([
+            _wand_ab(target=1, charges=10, projectile=221, effects=(SplEffect(opcode=221, target=2, parameter1=9),)),
+            _wand_ab(target=1, charges=10, projectile=221, effects=(SplEffect(opcode=230, target=2, parameter1=8),)),
+        ])
+        g = self._game(res)
+        code, out = run_public(g, 225)
+        self.assertEqual(0, code, out)
+        self.assertNotIn("INSTALLED WITH WARNINGS", out)
+        snap = g.snapshot()
+        w18 = ItmFile.from_bytes(snap["WAND18.ITM"])
+        self.assertEqual(1, struct.unpack_from("<H", w18.abilities[0].raw, 0x2a)[0])
+        self.assertEqual(1, struct.unpack_from("<H", w18.abilities[1].raw, 0x2a)[0])
+        self.assertEqual((146, 0, 0, "CBRW18A"), (w18.abilities[0].effects[0].opcode, w18.abilities[0].effects[0].power, w18.abilities[0].effects[0].parameter2, w18.abilities[0].effects[0].resource.upper()))
+        self.assertEqual((146, 0, 0, "CBRW18B"), (w18.abilities[1].effects[0].opcode, w18.abilities[1].effects[0].power, w18.abilities[1].effects[0].parameter2, w18.abilities[1].effects[0].resource.upper()))
+        self.assertEqual((5, 221), (struct.unpack_from("<H", SplFile.from_bytes(snap["CBRW18A.SPL"]).abilities[0].raw, 0x12)[0], SplFile.from_bytes(snap["CBRW18A.SPL"]).abilities[0].projectile))
+        self.assertEqual((6, 221), (struct.unpack_from("<H", SplFile.from_bytes(snap["CBRW18B.SPL"]).abilities[0].raw, 0x12)[0], SplFile.from_bytes(snap["CBRW18B.SPL"]).abilities[0].projectile))
+
+        # Reinstall idempotency (We Overwrite: second install produces identical valid result)
+        code2, out2 = run_public(g, 225)
+        self.assertEqual(0, code2, out2)
+        self.assertNotIn("INSTALLED WITH WARNINGS", out2)
+        snap2 = g.snapshot()
+        self.assertEqual(1, struct.unpack_from("<H", ItmFile.from_bytes(snap2["WAND03.ITM"]).abilities[0].raw, 0x2a)[0])
+        self.assertEqual(1, struct.unpack_from("<H", ItmFile.from_bytes(snap2["WAND18.ITM"]).abilities[0].raw, 0x2a)[0])
+        self.assertEqual(250, SplFile.from_bytes(snap2["CBRWN06.SPL"]).abilities[0].projectile)
 
     def test_vanilla_monster_summoning_tier_fallback(self):
         g = self._game(self._base_resources(sr_summons=False, include_bcs=False))
@@ -236,8 +343,8 @@ class WandRebalanceTests(unittest.TestCase):
         snap = g.snapshot()
         for itm, exp_spl in (
             ("CBRWNM1.ITM", "SPWI309"),
-            ("CBRWNM2.ITM", "SPWI309"),
-            ("WAND10.ITM", "SPWI407"),
+            ("CBRWNM2.ITM", "SPWI407"),
+            ("WAND10.ITM", "SPWI504"),
             ("CBRWNM4.ITM", "SPWI504"),
         ):
             self.assertEqual(exp_spl, ItmFile.from_bytes(snap[itm]).abilities[0].effects[0].resource.upper())

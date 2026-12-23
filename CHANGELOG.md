@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.8.19 — 2026-12-23
+
+- **Wand Rebalance (`225`, `cbr_wand_rebalance`) — double-cast & wand-ability fixes:**
+  - **Eliminated stray instant double-cast projectiles on all rebalanced wands:** Cleared residual ITM ability projectiles (`+0x2A` -> `1` None) on all 16 `op146`/`op148`-converted combat wands (`WAND02`, `RR#WND01`, `WAND03`, `WAND12_`, `WAND04`, `CBRWN04L`, `WAND05` ab0 & ab1, `WAND06`, `WAND07`, `MISC7N`, `WAND08`, `WAND09`, `WAND13`, `WAND14`, `WAND19`, `OHNWAND1`, plus `WAND18`), stopping wands from firing their old instant projectile immediately before the real timed spell cast.
+  - **Wrapper delivery immunity fix:** Zeroed wrapper `op146`/`op148` power and resist/dispel (`power = 0`, `resist_dispel = 0`) so *Spell Deflection* (`op201`) and *Spell Turning* (`op200`) interact only with the actual cast spell instead of absorbing or reflecting the delivery wrapper back onto the caster.
+  - **Wand of Frost (`WAND06`) cone fix:** Switched `WAND06` to point-targeted `op148` (`ab_target = 4`) -> `CBRWN06.SPL` (`ability_target = 4`, `proj = 250 CONECOLD`, `donor = SPWI503`, `BIT24` Mirror Image bypass), resolving the zero-damage `PointInCone` NaN bug.
+  - **Monster Summoning I–IV & Lesser Paralyzation fixes:** Resolved Monster Summoning I–IV dynamically via `SPELL.IDS` (`WIZARD_MONSTER_SUMMONING_1..4` -> `SPWI309`, `SPWI407`, `SPWI504`, `SPWI610`), fixing mis-mapped `SPWI107`/`SPWI216`/`SPWI423` fallbacks; fixed `CBRWN04P.SPL` (*Lesser Wand of Paralyzation*) `op175` targeting from `EA.IDS = INANIMATE` (`p2 = 2`) to `GENERAL.IDS = HUMANOID` (`p2 = 3`).
+  - **Real casting time for direct-effect bespoke wands & restored helper visuals:** Wrapped `WAND18`, `IRENBRCH`, `IRENPRCE`, `BDWAND01`, and `OHNWAND1` into timed helper `.SPL`s (`CBRW18A`/`B`, `CBRWIBR`, `CBRWIPR`, `CBRWBD1`, `CBRWOHN1`, remapping self-ref `op206`/`318`/`321`/`324`), and restored `proj = 48`/`52` visuals, `CBRWN11` Flame Strike VFX (`SPFLAST2`/`SPFLSRIN`), `BIT24` on `CBRWN05A`/`05B`/`06`, and `WAND05` Fireball/Scorcher icons.
+
 ## v0.8.18 — 2026-12-15
 
 - **Challenge Mode combat exit locks & dungeon pursuit (`372`, `cbr_challenge_combat_locks`):** Adds standalone EEex Rule #24 enforcement across BG:EE, SoD, BG2:EE, and EET (`2.7.3.0` + `EEex v1.3.1`, no `BGSE` required):
