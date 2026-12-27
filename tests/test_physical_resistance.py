@@ -245,6 +245,49 @@ class PhysicalResistanceCoreTests(unittest.TestCase):
         self.assertEqual(seen["failure_logs"], "1")
         self.assertEqual(seen["later_healthy_unchanged"], "false")
 
+    def test_live_toggle_via_cbrchm_and_set_enabled(self) -> None:
+        from lupa import LuaRuntime
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        g = lua.globals()
+        source = TEMPLATE.read_text(encoding="ascii").replace("%CBR_RES_CAP%", "90").replace("%CBR_RES_STATE%", "242")
+        g["_py_band"] = lambda a, b: int(a) & int(b)
+        g["_py_bor"] = lambda a, b: int(a) | int(b)
+        lua.execute("""
+        EEex_Opcode_AddListsResolvedListener = function() end
+        EEex_Sprite_GetPortraitIndex = function(s) return s.portrait end
+        EEex_Utility_IterateCPtrList = function() end
+        EEex_BAnd = function(a, b) return _py_band(a, b) end
+        EEex_BOr = function(a, b) return _py_bor(a, b) end
+        EEex_LShift = function(a, b) return a * (2 ^ b) end
+        """)
+        lua.execute(source)
+        lua.execute("""
+        local function makeSprite(v)
+            local words = { [0]=0,[1]=0,[2]=0,[3]=0,[4]=0,[5]=0,[6]=0,[7]=0 }
+            local st = {
+                m_nResistSlashing = v, m_nResistCrushing = v,
+                m_nResistPiercing = v, m_nResistMissile = v,
+                m_spellStates = { get = function(_, i) return words[i] end, set = function(_, i, val) words[i] = val end },
+            }
+            return { portrait = 0, m_derivedStats = st, m_timedEffectList = {} }
+        end
+        CBRPhysRes.SetEnabled(false)
+        local s1 = makeSprite(100)
+        CBRPhysRes.Apply(s1)
+        assert(s1.m_derivedStats.m_nResistSlashing == 100, "disabled should leave DR uncapped")
+        CBRPhysRes.SetEnabled(true)
+        CBRPhysRes.Apply(s1)
+        assert(s1.m_derivedStats.m_nResistSlashing == 90, "re-enabled should cap DR")
+        local active = false
+        CBRCHM = { IsRuleActive = function(k) return k == "PhysicalResCap" and active end }
+        local s2 = makeSprite(100)
+        CBRPhysRes.Apply(s2)
+        assert(s2.m_derivedStats.m_nResistSlashing == 100, "CBRCHM off overrides SetEnabled(true)")
+        active = true
+        CBRPhysRes.Apply(s2)
+        assert(s2.m_derivedStats.m_nResistSlashing == 90, "CBRCHM on enforces cap")
+        """)
+
 
 if __name__ == "__main__":
     unittest.main()

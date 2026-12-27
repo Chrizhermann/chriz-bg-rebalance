@@ -10,9 +10,10 @@
 local cap = %CBR_RES_CAP%
 local markerState = %CBR_RES_STATE%
 
-CBRPhysRes = CBRPhysRes or {apiVersion = 1, failed = false, registered = false}
+CBRPhysRes = CBRPhysRes or {apiVersion = 1, failed = false, registered = false, enabled = true}
 local state = CBRPhysRes
 state.apiVersion, state.failed = 1, false
+if state.enabled == nil then state.enabled = true end
 state.logged = state.logged or {}
 local function report(reason)
     reason = tostring(reason)
@@ -151,8 +152,30 @@ local function apply(sprite)
     end
 end
 
+function state.IsEnabled()
+    local chm = _G.CBRCHM
+    if type(chm) == "table" and type(chm.IsRuleActive) == "function" then
+        local ok, active = pcall(chm.IsRuleActive, "PhysicalResCap")
+        if ok then return active == true end
+    end
+    return state.enabled ~= false
+end
+
+function state.SetEnabled(flag)
+    local active = (flag == true or tonumber(flag) == 1)
+    state.enabled = active
+    if active and not state.failed and type(_G.EEex_Sprite_GetInPortrait) == "function" then
+        for i = 0, 5 do
+            local ok, p = pcall(_G.EEex_Sprite_GetInPortrait, i)
+            if ok and p ~= nil then
+                pcall(state.Apply, p)
+            end
+        end
+    end
+end
+
 function state.Apply(sprite)
-    if state.failed then return end
+    if state.failed or not state.IsEnabled() then return end
     local ok, reason = pcall(apply, sprite)
     if not ok then report(reason) end
 end

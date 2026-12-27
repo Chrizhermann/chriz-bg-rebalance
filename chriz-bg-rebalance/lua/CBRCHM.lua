@@ -22,6 +22,11 @@ CBRCHM.OPTION_DEFAULTS = {
     SyncArenaLocks = 1,
     DungeonPursuit = 1,
     BlockBalthazarBargain = 1,
+    NoCombatQuickLoot = 1,
+    OncePerSpellLearnXP = 1,
+    ChapterXpCaps = 1,
+    PhysicalResCap = 1,
+    StoreVigilance = 1,
 }
 
 CBRCHM.CORE_PURITY_KEYS = {
@@ -32,7 +37,17 @@ CBRCHM.CORE_PURITY_KEYS = {
     "LockReformInCombat",
     "SyncArenaLocks",
     "BlockBalthazarBargain",
+    "NoCombatQuickLoot",
+    "OncePerSpellLearnXP",
+    "ChapterXpCaps",
+    "PhysicalResCap",
+    "StoreVigilance",
 }
+
+CBRCHM._CORE_PURITY_SET = {}
+for _, _k in ipairs(CBRCHM.CORE_PURITY_KEYS) do
+    CBRCHM._CORE_PURITY_SET[_k] = true
+end
 
 -- Whitelisted category-35 (Wand/Rod) quest devices, bard flutes, rods, and HLAs.
 CBRCHM.WAND_WHITELIST = {
@@ -122,8 +137,16 @@ local function _makeState()
         lastArenaEnabled = nil,
         lastCbrArnEnabled = nil,
         lastCbrArnPursuit = nil,
+        lastCzstlEnabled = nil,
+        lastCzqlEnabled = nil,
+        lastCzsxpEnabled = nil,
+        lastXpCapEnabled = nil,
+        lastPhysCapEnabled = nil,
         lastSyncedSaveKey = nil,
         lastSyncedSaveTick = nil,
+        confirmMenuLoaded = false,
+        pendingToggleFn = nil,
+        taintConfirmedInSession = false,
     }
 end
 
@@ -184,11 +207,212 @@ function CBRCHM.IsRuleActive(key)
     return CBRCHM.GetOption(key) == 1
 end
 
+function CBRCHM.IsCorePurityKey(key)
+    return CBRCHM._CORE_PURITY_SET[key] == true
+end
+
 function CBRCHM.IsPurityEligible()
     for _, key in ipairs(CBRCHM.CORE_PURITY_KEYS) do
         if CBRCHM.GetOption(key) ~= 1 then return false end
     end
     return true
+end
+
+local function _isGermanUI()
+    if type(_G.Infinity_GetINIString) ~= "function" then return false end
+    local ok, lang = pcall(_G.Infinity_GetINIString, "Language", "Text", "")
+    return ok and type(lang) == "string" and lang:lower():find("de_de", 1, true) ~= nil
+end
+
+function CBRCHM.GetTaintConfirmBodyText()
+    if _isGermanUI() then
+        return "Bist du sicher? Wenn du diese Regel deaktivierst, wird dieser Spielstand dauerhaft als 'Tainted' markiert und zählt nicht mehr als reiner Challenge-Mode-Run."
+    end
+    return "Are you sure? Disabling this rule will permanently mark your save as Tainted, and this playthrough will no longer count as a pure Challenge Mode run."
+end
+
+function CBRCHM.GetTaintConfirmYesText()
+    return _isGermanUI() and "Deaktivieren" or "Disable & Taint Run"
+end
+
+function CBRCHM.GetTaintConfirmNoText()
+    return _isGermanUI() and "Abbrechen" or "Keep Challenge Run"
+end
+
+function CBRCHM._ensureConfirmMenuLoaded()
+    if CBRCHM._state.confirmMenuLoaded then return true end
+    if type(_G.EEex_Menu_Eval) ~= "function" then return false end
+    local ok = pcall(_G.EEex_Menu_Eval, [[
+menu
+{
+    name 'CBRCHM_TAINT_CONFIRM'
+    align center center
+    modal
+    ignoreEsc
+    onOpen ""
+
+    label
+    {
+        area 0 0 657 234
+        mosaic GUIERR6
+    }
+
+    label
+    {
+        area 36 22 585 126
+        text lua "CBRCHM.GetTaintConfirmBodyText()"
+        text style "label"
+        text align center center
+    }
+
+    button
+    {
+        name "CBRCHM_TAINT_CONFIRM_YES"
+        area 20 170 302 44
+        bam GUIOSTCL
+        text lua "CBRCHM.GetTaintConfirmYesText()"
+        text style "button"
+        action "CBRCHM.OnConfirmTaintYes()"
+    }
+
+    button
+    {
+        name "CBRCHM_TAINT_CONFIRM_NO"
+        area 335 170 302 44
+        bam GUIOSTCL
+        text lua "CBRCHM.GetTaintConfirmNoText()"
+        text style "button"
+        action "CBRCHM.OnConfirmTaintNo()"
+    }
+}
+]])
+    if ok then
+        CBRCHM._state.confirmMenuLoaded = true
+    end
+    return ok
+end
+
+function CBRCHM.ShouldConfirmTaint(key, currentWorkingValue)
+    if not CBRCHM.IsCorePurityKey(key) then return false end
+    if _asFlag(currentWorkingValue, 1) ~= 1 then return false end
+    if not CBRCHM._isSaveActive() then return false end
+    if (tonumber(_G.EEex_GameState_GetGlobalInt and _G.EEex_GameState_GetGlobalInt("CEBG_CHALLENGE_TAINTED") or nil) or 0) ~= 0 then
+        return false
+    end
+    if CBRCHM._state.taintConfirmedInSession then return false end
+    return true
+end
+
+function CBRCHM.PromptTaintConfirm(doToggle)
+    if type(doToggle) ~= "function" then return false end
+    if not CBRCHM._ensureConfirmMenuLoaded() then return false end
+    if type(_G.Infinity_PushMenu) ~= "function" then return false end
+    CBRCHM._state.pendingToggleFn = doToggle
+    local ok = pcall(_G.Infinity_PushMenu, "CBRCHM_TAINT_CONFIRM")
+    if not ok then
+        CBRCHM._state.pendingToggleFn = nil
+        return false
+    end
+    return true
+end
+
+function CBRCHM.OnConfirmTaintYes()
+    local fn = CBRCHM._state.pendingToggleFn
+    CBRCHM._state.pendingToggleFn = nil
+    CBRCHM._state.taintConfirmedInSession = true
+    if type(_G.Infinity_PopMenu) == "function" then
+        pcall(_G.Infinity_PopMenu, "CBRCHM_TAINT_CONFIRM")
+    end
+    if type(fn) == "function" then
+        pcall(fn)
+    end
+end
+
+function CBRCHM.OnConfirmTaintNo()
+    CBRCHM._state.pendingToggleFn = nil
+    if type(_G.Infinity_PopMenu) == "function" then
+        pcall(_G.Infinity_PopMenu, "CBRCHM_TAINT_CONFIRM")
+    end
+end
+
+function CBRCHM.MakePurityToggleWarning(key, getCurrentFn)
+    return function(doToggle)
+        local cur
+        if type(getCurrentFn) == "function" then
+            local ok, v = pcall(getCurrentFn)
+            if ok then cur = v end
+        end
+        if cur == nil then
+            cur = CBRCHM.GetOption(key)
+        end
+        if CBRCHM.ShouldConfirmTaint(key, cur) then
+            return CBRCHM.PromptTaintConfirm(doToggle)
+        end
+        return false
+    end
+end
+
+function CBRCHM._syncCompanionModules()
+    local st = CBRCHM._state
+
+    -- 1. Store Vigilance (Modpack 701 / CZSTL)
+    local wantStore = CBRCHM.IsRuleActive("StoreVigilance") and 1 or 0
+    local czstl = _G.CZSTL
+    if type(czstl) == "table" and type(czstl.SetEnabled) == "function" and st.lastCzstlEnabled ~= wantStore then
+        local ok = pcall(czstl.SetEnabled, wantStore, true)
+        if ok then
+            st.lastCzstlEnabled = wantStore
+            if type(_G.EEex_Options_Get) == "function" then
+                pcall(function()
+                    local opt = _G.EEex_Options_Get("CZSTL_Enabled")
+                    if opt then
+                        if opt._set then opt:_set(wantStore, true) end
+                        if opt._setWorkingValue then opt:_setWorkingValue(wantStore) end
+                    end
+                end)
+            end
+        end
+    end
+
+    -- 2. Combat Quick Loot (Modpack 696 / CZCombatQuickLoot)
+    local wantQL = CBRCHM.IsRuleActive("NoCombatQuickLoot") and 1 or 0
+    local czql = _G.CZCombatQuickLoot
+    if type(czql) == "table" and type(czql.SetEnabled) == "function" and st.lastCzqlEnabled ~= wantQL then
+        if pcall(czql.SetEnabled, wantQL) then
+            st.lastCzqlEnabled = wantQL
+        end
+    end
+
+    -- 3. Once-per-Spell Scribing XP (Modpack 710 / CZSpellLearnXP)
+    local wantSxp = CBRCHM.IsRuleActive("OncePerSpellLearnXP") and 1 or 0
+    local czsxp = _G.CZSpellLearnXP
+    if type(czsxp) == "table" and type(czsxp.SetEnabled) == "function" and st.lastCzsxpEnabled ~= wantSxp then
+        if pcall(czsxp.SetEnabled, wantSxp) then
+            st.lastCzsxpEnabled = wantSxp
+        end
+    end
+
+    -- 4. Chapter XP Caps & Bank (Modpack 650/652 / CBMBank)
+    local wantXpCap = CBRCHM.IsRuleActive("ChapterXpCaps")
+    _G.CBMBank_ChallengeCapActive = wantXpCap
+    if st.lastXpCapEnabled ~= wantXpCap then
+        if type(_G.CBMBank_OnCapToggleChanged) == "function" then
+            if pcall(_G.CBMBank_OnCapToggleChanged, wantXpCap) then
+                st.lastXpCapEnabled = wantXpCap
+            end
+        else
+            st.lastXpCapEnabled = wantXpCap
+        end
+    end
+
+    -- 5. Party Physical Resistance Soft-Cap (Rebalance 310 / CBRPhysRes)
+    local wantPhys = CBRCHM.IsRuleActive("PhysicalResCap")
+    local phys = _G.CBRPhysRes
+    if type(phys) == "table" and type(phys.SetEnabled) == "function" and st.lastPhysCapEnabled ~= wantPhys then
+        if pcall(phys.SetEnabled, wantPhys) then
+            st.lastPhysCapEnabled = wantPhys
+        end
+    end
 end
 
 function CBRCHM._syncArena()
@@ -313,11 +537,17 @@ function CBRCHM.SetOption(key, val)
     st.lastArenaApi = nil
     st.lastCbrArnEnabled = nil
     st.lastCbrArnPursuit = nil
+    st.lastCzstlEnabled = nil
+    st.lastCzqlEnabled = nil
+    st.lastCzsxpEnabled = nil
+    st.lastXpCapEnabled = nil
+    st.lastPhysCapEnabled = nil
     st.lastSyncedSaveKey = nil
     if type(_G.Infinity_SetINIValue) == "function" then
         pcall(_G.Infinity_SetINIValue, "Challenge Mode", key, clean)
     end
     CBRCHM._syncArena()
+    CBRCHM._syncCompanionModules()
     CBRCHM._syncSaveGlobals(true)
 end
 
@@ -875,6 +1105,7 @@ function CBRCHM.OnTick()
     st.lastTickChecked = now
 
     CBRCHM._syncArena()
+    CBRCHM._syncCompanionModules()
     CBRCHM._syncSaveGlobals(false)
     if not CBRCHM.IsActive() then return end
 
@@ -988,12 +1219,22 @@ function CBRCHM._populateUiStrings()
         CBRCHM_TimeStopNoHostile_Desc = "Optional strict rule: prevent attacks and offensive spells targeting enemies during Time Stop.",
         CBRCHM_LockReformInCombat = "Block Reform Party in Combat",
         CBRCHM_LockReformInCombat_Desc = "Prevent removing or dismissing party members while in combat.",
-        CBRCHM_SyncArenaLocks = "Combat Exit Locks (Boss Arenas & Dungeons)",
+        CBRCHM_SyncArenaLocks = "Combat Exit & Boss Arena Locks",
         CBRCHM_SyncArenaLocks_Desc = "Seal boss arenas during combat, lock core dungeon transitions for 1 round on contact, and hold open exits for 1 round after offensive actions or during incoming projectiles (drives Component 372 or BGSE fallback).",
-        CBRCHM_DungeonPursuit = "Dungeon Pursuit Through Doors (Native 0x200)",
+        CBRCHM_DungeonPursuit = "Dungeon Door Pursuit (Optional)",
         CBRCHM_DungeonPursuit_Desc = "Optional immersion rule: allow enemies to pursue across curated interior dungeon transitions while keeping peaceful towns, hubs, and dragon lairs blocked. Does not affect run purity.",
-        CBRCHM_BlockBalthazarBargain = "Block Balthazar Persuasion (Force Boss Fight)",
+        CBRCHM_BlockBalthazarBargain = "Force Balthazar Boss Fight",
         CBRCHM_BlockBalthazarBargain_Desc = "Disable Ascension's peaceful persuasion and suicide exits in Amkethran so Balthazar must be fought.",
+        CBRCHM_NoCombatQuickLoot = "Block Quick Loot in Combat",
+        CBRCHM_NoCombatQuickLoot_Desc = "Closes and blocks the Quick Loot ground bar during combat (requires Modpack 696). Disabling mid-run taints pure run status.",
+        CBRCHM_OncePerSpellLearnXP = "Once-per-Spell Scribing XP",
+        CBRCHM_OncePerSpellLearnXP_Desc = "Grants spell-learning XP at most once per character and spell, stopping erase/re-learn loops (requires Modpack 710). Disabling mid-run taints pure run status.",
+        CBRCHM_ChapterXpCaps = "Chapter XP Caps & XP Bank",
+        CBRCHM_ChapterXpCaps_Desc = "Enforces chapter XP limits and holds excess XP safely inside each character's Class-tab XP Bank until the next chapter (requires Modpack 650/652). Disabling mid-run pauses caps and taints pure run status.",
+        CBRCHM_PhysicalResCap = "Party Physical DR Cap (80->90%)",
+        CBRCHM_PhysicalResCap_Desc = "Halves party physical damage resistance above 80% up to a 90% cap while keeping short full-immunity windows intact (requires Rebalance 310; updates on next stat refresh). Disabling mid-run taints pure run status.",
+        CBRCHM_StoreVigilance = "Store Vigilance & Fence Lock",
+        CBRCHM_StoreVigilance_Desc = "Activates four-tier merchant security, escalating store vigilance, Fine/Refuse consequences, and blocked fence stealing (requires Modpack 701). Disabling mid-run taints pure run status.",
     }
     for k, v in pairs(strings) do
         if _G.uiStrings[k] == nil or _G.uiStrings[k] == k then
@@ -1043,15 +1284,20 @@ end
 
 CBRCHM._OPTION_IDS = {
     "CBRCHM_Enabled",
+    "CBRCHM_ChapterXpCaps",
+    "CBRCHM_OncePerSpellLearnXP",
+    "CBRCHM_StoreVigilance",
+    "CBRCHM_NoCombatQuickLoot",
+    "CBRCHM_LockReformInCombat",
+    "CBRCHM_BlockBalthazarBargain",
     "CBRCHM_BlockWands",
     "CBRCHM_BlockTraps",
     "CBRCHM_BlockWishMulti",
     "CBRCHM_BlockTimeStopChain",
     "CBRCHM_TimeStopNoHostile",
-    "CBRCHM_LockReformInCombat",
+    "CBRCHM_PhysicalResCap",
     "CBRCHM_SyncArenaLocks",
     "CBRCHM_DungeonPursuit",
-    "CBRCHM_BlockBalthazarBargain",
 }
 
 function CBRCHM.SeedOptions()
@@ -1078,16 +1324,21 @@ function CBRCHM.RegisterOptions()
     _populateUiStrings()
 
     local keys = {
-        { id = "CBRCHM_Enabled",            key = "Enabled",            def = 1 },
-        { id = "CBRCHM_BlockWands",         key = "BlockWands",         def = 0 },
-        { id = "CBRCHM_BlockTraps",         key = "BlockTraps",         def = 1 },
-        { id = "CBRCHM_BlockWishMulti",     key = "BlockWishMulti",     def = 1 },
-        { id = "CBRCHM_BlockTimeStopChain", key = "BlockTimeStopChain", def = 1 },
-        { id = "CBRCHM_TimeStopNoHostile",      key = "TimeStopNoHostile",      def = 0 },
-        { id = "CBRCHM_LockReformInCombat",     key = "LockReformInCombat",     def = 1 },
-        { id = "CBRCHM_SyncArenaLocks",         key = "SyncArenaLocks",         def = 1 },
-        { id = "CBRCHM_DungeonPursuit",         key = "DungeonPursuit",         def = 1 },
-        { id = "CBRCHM_BlockBalthazarBargain",  key = "BlockBalthazarBargain",  def = 1 },
+        { id = "CBRCHM_Enabled",               key = "Enabled",               def = 1 },
+        { id = "CBRCHM_ChapterXpCaps",         key = "ChapterXpCaps",         def = 1 },
+        { id = "CBRCHM_OncePerSpellLearnXP",   key = "OncePerSpellLearnXP",   def = 1 },
+        { id = "CBRCHM_StoreVigilance",        key = "StoreVigilance",        def = 1 },
+        { id = "CBRCHM_NoCombatQuickLoot",     key = "NoCombatQuickLoot",     def = 1 },
+        { id = "CBRCHM_LockReformInCombat",    key = "LockReformInCombat",    def = 1 },
+        { id = "CBRCHM_BlockBalthazarBargain", key = "BlockBalthazarBargain", def = 1 },
+        { id = "CBRCHM_BlockWands",            key = "BlockWands",            def = 0 },
+        { id = "CBRCHM_BlockTraps",            key = "BlockTraps",            def = 1 },
+        { id = "CBRCHM_BlockWishMulti",        key = "BlockWishMulti",        def = 1 },
+        { id = "CBRCHM_BlockTimeStopChain",    key = "BlockTimeStopChain",    def = 1 },
+        { id = "CBRCHM_TimeStopNoHostile",     key = "TimeStopNoHostile",     def = 0 },
+        { id = "CBRCHM_PhysicalResCap",        key = "PhysicalResCap",        def = 1 },
+        { id = "CBRCHM_SyncArenaLocks",        key = "SyncArenaLocks",        def = 1 },
+        { id = "CBRCHM_DungeonPursuit",        key = "DungeonPursuit",        def = 1 },
     }
     for _, item in ipairs(keys) do
         local Bridge = _makeBridgeStorage(item.key)
@@ -1099,30 +1350,47 @@ function CBRCHM.RegisterOptions()
         }))
     end
 
-    local function _entry(id)
+    local function _entry(id, key)
+        local widgetOpts = nil
+        if CBRCHM.IsCorePurityKey(key) then
+            widgetOpts = {
+                ["toggleWarning"] = CBRCHM.MakePurityToggleWarning(key, function()
+                    local opt = type(_G.EEex_Options_Get) == "function" and _G.EEex_Options_Get(id) or nil
+                    if opt and opt._getWorkingValue then
+                        return opt:_getWorkingValue()
+                    end
+                    return CBRCHM.GetOption(key)
+                end),
+            }
+        end
         return _G.EEex_Options_DisplayEntry.new({
             ["optionID"]    = id,
             ["label"]       = id,
             ["description"] = id .. "_Desc",
-            ["widget"]      = _G.EEex_Options_ToggleWidget.new(),
+            ["widget"]      = _G.EEex_Options_ToggleWidget.new(widgetOpts),
         })
     end
 
     _G.EEex_Options_AddTab("CBRCHM_Tab", function()
         return {
             {
-                _entry("CBRCHM_Enabled"),
-                _entry("CBRCHM_BlockWands"),
-                _entry("CBRCHM_BlockTraps"),
-                _entry("CBRCHM_LockReformInCombat"),
-                _entry("CBRCHM_BlockBalthazarBargain"),
+                _entry("CBRCHM_Enabled", "Enabled"),
+                _entry("CBRCHM_ChapterXpCaps", "ChapterXpCaps"),
+                _entry("CBRCHM_OncePerSpellLearnXP", "OncePerSpellLearnXP"),
+                _entry("CBRCHM_StoreVigilance", "StoreVigilance"),
+                _entry("CBRCHM_NoCombatQuickLoot", "NoCombatQuickLoot"),
+                _entry("CBRCHM_LockReformInCombat", "LockReformInCombat"),
+                _entry("CBRCHM_BlockBalthazarBargain", "BlockBalthazarBargain"),
+                _entry("CBRCHM_BlockWands", "BlockWands"),
             },
             {
-                _entry("CBRCHM_BlockWishMulti"),
-                _entry("CBRCHM_BlockTimeStopChain"),
-                _entry("CBRCHM_TimeStopNoHostile"),
-                _entry("CBRCHM_SyncArenaLocks"),
-                _entry("CBRCHM_DungeonPursuit"),
+                _entry("CBRCHM_BlockTraps", "BlockTraps"),
+                _entry("CBRCHM_BlockWishMulti", "BlockWishMulti"),
+                _entry("CBRCHM_BlockTimeStopChain", "BlockTimeStopChain"),
+                _entry("CBRCHM_TimeStopNoHostile", "TimeStopNoHostile"),
+                _entry("CBRCHM_PhysicalResCap", "PhysicalResCap"),
+                _entry("CBRCHM_SyncArenaLocks", "SyncArenaLocks"),
+                _entry("CBRCHM_DungeonPursuit", "DungeonPursuit"),
             },
         }
     end)
@@ -1155,6 +1423,7 @@ function CBRCHM.Start()
     CBRCHM.SeedOptions()
     CBRCHM._HookReformButton()
     CBRCHM._syncArena()
+    CBRCHM._syncCompanionModules()
     CBRCHM._syncSaveGlobals(true)
 
     if CBRCHM._state.hooksInstalled then return end
@@ -1173,6 +1442,7 @@ function CBRCHM.Start()
         _G.EEex_Menu_AddAfterMainFileLoadedListener(function()
             CBRCHM._populateUiStrings()
             CBRCHM._state.uiHooked = false
+            CBRCHM._state.confirmMenuLoaded = false
             CBRCHM._HookReformButton()
         end)
     end
@@ -1180,6 +1450,7 @@ function CBRCHM.Start()
         _G.EEex_Menu_AddAfterMainFileReloadedListener(function()
             CBRCHM._populateUiStrings()
             CBRCHM._state.uiHooked = false
+            CBRCHM._state.confirmMenuLoaded = false
             CBRCHM._HookReformButton()
         end)
     end
