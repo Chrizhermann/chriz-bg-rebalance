@@ -304,7 +304,12 @@ class StartTests(unittest.TestCase):
         for path in (CORE, AUTOLOAD):
             source = path.read_text(encoding="ascii")
             code = re.sub(r"--[^\n]*", "", source)
-            self.assertEqual(set(re.findall(r"\bInfinity_\w+", code)) - {"Infinity_DoFile"}, set(), path.name)
+            self.assertEqual(
+                set(re.findall(r"\bInfinity_\w+", code))
+                - {"Infinity_DoFile", "Infinity_GetINIValue", "Infinity_SetINIValue", "Infinity_GetINIString"},
+                set(),
+                path.name,
+            )
             for forbidden in ("DisplayString", "MessageBox", "PushMenu", "Feedback", "io.open",
                               "io.write", "os.execute", "EEex_Opcode", "ApplyEffect"):
                 self.assertNotIn(forbidden, code, f"{path.name}: {forbidden}")
@@ -504,6 +509,116 @@ class RuntimeErrorTests(unittest.TestCase):
 
         game.g.destroy()
         self.assertFalse(game.status().enabled, "a load does not switch it back on")
+        _assert_no_notice(self, game)
+
+
+class LiveToggleTests(unittest.TestCase):
+    def test_mid_timestop_toggle_defers_until_stop_ends_and_hub_registers(self) -> None:
+        game = Game()
+        game.lua.execute("""
+            iniStore = {}
+            registeredOpts = {}
+            addedTabs = {}
+            actionListeners = {}
+            Infinity_GetINIString = function(s, k, d)
+                if s == 'Language' and k == 'Text' then return 'de_DE' end
+                return d
+            end
+            Infinity_GetINIValue = function(sec, key, def)
+                local s = iniStore[sec]
+                if s and s[key] ~= nil then return s[key] end
+                return def
+            end
+            Infinity_SetINIValue = function(sec, key, val)
+                iniStore[sec] = iniStore[sec] or {}
+                iniStore[sec][key] = val
+            end
+            EEex_Action_AddSpriteStartedActionListener = function(fn)
+                actionListeners[#actionListeners + 1] = fn
+            end
+            local function mk() return { new = function(cfg) return cfg or {} end } end
+            EEex_Options_Option = mk()
+            EEex_Options_DisplayEntry = mk()
+            EEex_Options_ToggleType = mk()
+            EEex_Options_ToggleWidget = mk()
+            EEex_Options_ClampedAccessor = mk()
+            EEex_Options_NumberLuaStorage = mk()
+            EEex_Options_Register = function(id, cfg)
+                local v = Infinity_GetINIValue(cfg.storage.section, cfg.storage.key, cfg.default)
+                local opt = {
+                    val = v,
+                    get = function(self) return self.val end,
+                    set = function(self, nv)
+                        self.val = nv
+                        Infinity_SetINIValue(cfg.storage.section, cfg.storage.key, nv)
+                        if cfg.onChange then cfg.onChange(self) end
+                    end,
+                }
+                registeredOpts[id] = opt
+                return opt
+            end
+            EEex_Options_AddTab = function(label, provider)
+                addedTabs[#addedTabs + 1] = { label = label, provider = provider }
+            end
+        """)
+        game.start()
+        self.assertTrue(game.status().enabled)
+        self.assertEqual(game.g.CBR_Gameplay_Options.sections[1].id, "cbr_true_time_stop")
+        self.assertEqual(game.g.uiStrings.CBR_Gameplay_Tab, "Gameplay & Regeln")
+
+        game.session(100)
+        sprite = game.creature(7, [])
+        game.at(100, stop=True)
+        self.assertTrue(game.g.CBRTC.IsTimeStopRunning())
+
+        # Disabling during active Time Stop defers until Time Stop ends.
+        game.g.CBRTC.SetEnabled(0)
+        self.assertEqual(game.lua.eval("iniStore['Gameplay']['TrueTimeStop']"), 0)
+        self.assertTrue(game.status().enabled)
+        self.assertIs(game.status().pending_enabled, False)
+
+        # World tick after Time Stop ends flushes pending disable cleanly.
+        game.at(101, stop=False)
+        self.assertFalse(game.g.CBRTC.IsTimeStopRunning())
+        self.assertEqual(game.g.CBRTC_Entry(sprite, 1), 0)
+        self.assertFalse(game.status().enabled)
+        self.assertIsNone(game.status().pending_enabled)
+
+        # Re-enabling during Time Stop also defers until Time Stop ends, then flushes on action listener.
+        game.at(102, stop=True)
+        game.g.CBRTC.SetEnabled(1)
+        self.assertEqual(game.lua.eval("iniStore['Gameplay']['TrueTimeStop']"), 1)
+        self.assertFalse(game.status().enabled)
+        self.assertIs(game.status().pending_enabled, True)
+        game.at(103, stop=False)
+        game.lua.execute("for _, fn in ipairs(actionListeners) do fn() end")
+        self.assertTrue(game.status().enabled)
+        self.assertIsNone(game.status().pending_enabled)
+
+        # Pending change also flushes on SessionEnded.
+        game.at(104, stop=True)
+        game.g.CBRTC.SetEnabled(0)
+        self.assertIs(game.status().pending_enabled, False)
+        game.g.destroy()
+        self.assertFalse(game.status().enabled)
+        self.assertIsNone(game.status().pending_enabled)
+        _assert_no_notice(self, game)
+
+    def test_starts_disabled_when_ini_is_zero(self) -> None:
+        game = Game()
+        game.lua.execute("""
+            Infinity_GetINIValue = function(sec, key, def)
+                if sec == 'Gameplay' and key == 'TrueTimeStop' then return 0 end
+                return def
+            end
+        """)
+        game.start()
+        self.assertTrue(game.status().installed)
+        self.assertFalse(game.status().enabled)
+        self.assertEqual(game.status().timed_offset, BUILD["timedList"])
+        self.assertEqual(game.status().equipped_offset, BUILD["equippedList"])
+        game.g.CBRTC.SetEnabled(1)
+        self.assertTrue(game.status().enabled)
         _assert_no_notice(self, game)
 
 

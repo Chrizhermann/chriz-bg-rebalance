@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.8.20 — 2026-12-28
+
+- **Expanded Challenge Mode live menu (`370`, `CBRCHM.lua`):** Expands the *Options -> EEex Options -> Challenge Mode* tab to 15 live switches (adding *Chapter XP Caps & XP Bank*, *Once-per-Spell Scribing XP*, *Store Vigilance & Fence Lock*, *Block Quick Loot in Combat*, and *Party Physical DR Cap*), adds a bilingual EN/DE `CBRCHM_TAINT_CONFIRM` modal confirming before disabling any Core Purity rule on an active pure save, and synchronizes Modpack companion modules (`CZSTL`, `CZCombatQuickLoot`, `CZSpellLearnXP`, `CBMBank`) and `CBRPhysRes` live.
+- **Live EEex Gameplay & QoL toggles (`310`, `360`, `361`):**
+  - **Party Physical DR Cap (`310`, `M_CBRRES.lua`):** Adds live toggle under *Gameplay* (`_G.CBR_Gameplay_Options`), immediately capping or restoring raw resistance values across portraits `0..5` even while paused, keeping 2-way sync + purity confirmation with `CBRCHM` when Challenge Mode is active while remaining independently toggleable when Challenge Mode is off.
+  - **True Time Stop, Haste & Slow Clocks (`360`, `CBRTC.lua` / `M_CBRTC.lua`):** Adds live toggle under *Gameplay* (`[Gameplay] TrueTimeStop`); toggles made mid-Time-Stop defer cleanly until Time Stop ends.
+  - **Personal Round Clock (`361`, `CBRRC.lua` / `M_CBRRC.lua`):** Adds live toggle under the shared *Chriz QoL* tab (`_G.CZQoL_Options`, `[Quality of Life] RoundClock`), with vertical single-column packing (`<= 8` entries/column) so *Chriz QoL* never clips multi-toggle widgets alongside *Summon Formations* or *Party Dialogue*.
+
 ## v0.8.19 — 2026-12-23
 
 - **Wand Rebalance (`225`, `cbr_wand_rebalance`) — double-cast & wand-ability fixes:**

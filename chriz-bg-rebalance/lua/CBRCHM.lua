@@ -407,10 +407,20 @@ function CBRCHM._syncCompanionModules()
 
     -- 5. Party Physical Resistance Soft-Cap (Rebalance 310 / CBRPhysRes)
     local wantPhys = CBRCHM.IsRuleActive("PhysicalResCap")
+    local wantPhysVal = wantPhys and 1 or 0
     local phys = _G.CBRPhysRes
     if type(phys) == "table" and type(phys.SetEnabled) == "function" and st.lastPhysCapEnabled ~= wantPhys then
-        if pcall(phys.SetEnabled, wantPhys) then
+        if pcall(phys.SetEnabled, wantPhys, true) then
             st.lastPhysCapEnabled = wantPhys
+            if type(_G.EEex_Options_Get) == "function" then
+                pcall(function()
+                    local opt = _G.EEex_Options_Get("CBRRES_Enabled")
+                    if opt then
+                        if opt._set then opt:_set(wantPhysVal, true) end
+                        if opt._setWorkingValue then opt:_setWorkingValue(wantPhysVal) end
+                    end
+                end)
+            end
         end
     end
 end

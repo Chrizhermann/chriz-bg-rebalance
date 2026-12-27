@@ -279,14 +279,43 @@ class PhysicalResistanceCoreTests(unittest.TestCase):
         CBRPhysRes.Apply(s1)
         assert(s1.m_derivedStats.m_nResistSlashing == 90, "re-enabled should cap DR")
         local active = false
-        CBRCHM = { IsRuleActive = function(k) return k == "PhysicalResCap" and active end }
+        local chmOn = true
+        CBRCHM = {
+            OPTION_DEFAULTS = { PhysicalResCap = 1 },
+            IsActive = function() return chmOn end,
+            IsRuleActive = function(k) return chmOn and k == "PhysicalResCap" and active end,
+        }
         local s2 = makeSprite(100)
         CBRPhysRes.Apply(s2)
         assert(s2.m_derivedStats.m_nResistSlashing == 100, "CBRCHM off overrides SetEnabled(true)")
         active = true
         CBRPhysRes.Apply(s2)
         assert(s2.m_derivedStats.m_nResistSlashing == 90, "CBRCHM on enforces cap")
+        -- When Challenge Mode master switch is off, Gameplay toggle works independently.
+        chmOn = false
+        active = false
+        local s3 = makeSprite(100)
+        CBRPhysRes.Apply(s3)
+        assert(s3.m_derivedStats.m_nResistSlashing == 90, "Gameplay toggle still applies when Challenge Mode is off")
         """)
+
+    def test_live_toggle_restores_immediately_without_forbidden_calls_and_wires_hub(self) -> None:
+        seen = self.run_scenario("toggle")
+        self.assertEqual(seen["hub_id"], "cbr_physical_res_cap")
+        self.assertEqual(seen["option_id"], "CBRRES_Enabled")
+        self.assertEqual(seen["warning_wired"], "true")
+        self.assertEqual(seen["capped"], "90,85,80,90")
+        self.assertEqual(seen["marker_capped"], "1")
+        self.assertEqual(seen["restored"], "100,90,80,110")
+        self.assertEqual(seen["marker_restored"], "0")
+        self.assertEqual(seen["allow_list_off"], "1")
+        self.assertEqual(seen["ini_off"], "0")
+        self.assertEqual(seen["synced_off"], "PhysicalResCap=0")
+        self.assertEqual(seen["still_raw"], "100,90,80,110")
+        self.assertEqual(seen["recapped"], "90,85,80,90")
+        self.assertEqual(seen["marker_recapped"], "1")
+        self.assertEqual(seen["allow_list_on"], "1")
+        self.assertEqual(seen["ini_on"], "1")
 
 
 if __name__ == "__main__":
