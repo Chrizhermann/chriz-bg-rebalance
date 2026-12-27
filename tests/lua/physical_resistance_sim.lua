@@ -395,6 +395,82 @@ scenarios.window_registered_callback = function()
     end
     out("after_window", fields(s))
 end
+scenarios.toggle = function()
+    local ini = {}
+    local synced = {}
+    local warningWired = false
+    local s = newSprite({100, 90, 80, 110}, 0)
+    EEex_Sprite_GetInPortrait = function(slot)
+        if slot == 0 then return s end
+        return nil
+    end
+    Infinity_GetINIValue = function(sec, key, def)
+        local t = ini[sec]
+        if t and t[key] ~= nil then return t[key] end
+        return def
+    end
+    Infinity_SetINIValue = function(sec, key, val)
+        ini[sec] = ini[sec] or {}
+        ini[sec][key] = val
+    end
+    CBRCHM = {
+        OPTION_DEFAULTS = { PhysicalResCap = 1 },
+        _val = 1,
+        GetOption = function() return CBRCHM._val end,
+        SetOption = function(k, v)
+            synced[#synced + 1] = k .. "=" .. tostring(v)
+            CBRCHM._val = v
+        end,
+        IsRuleActive = function(k)
+            if k == "PhysicalResCap" then return CBRCHM._val == 1 end
+            return true
+        end,
+        MakePurityToggleWarning = function(k)
+            warningWired = (k == "PhysicalResCap")
+            return function() return false end
+        end,
+    }
+    local function mk() return { new = function(cfg) return cfg or {} end } end
+    EEex_Options_Option = mk()
+    EEex_Options_DisplayEntry = mk()
+    EEex_Options_ToggleType = mk()
+    EEex_Options_ToggleWidget = mk()
+    EEex_Options_ClampedAccessor = mk()
+    EEex_Options_NumberLuaStorage = mk()
+    EEex_Options_Register = function(id, cfg)
+        return { get = function() return cfg.default end }
+    end
+    EEex_Options_AddTab = function() end
+    dofile(modulePath)
+    out("hub_id", CBR_Gameplay_Options and CBR_Gameplay_Options.sections[1] and CBR_Gameplay_Options.sections[1].id or "nil")
+    local secGroups = CBR_Gameplay_Options.sections[1].provider()
+    out("warning_wired", warningWired)
+    out("option_id", secGroups[1][1].optionID)
+
+    CBRPhysRes.Apply(s)
+    out("capped", fields(s))
+    out("marker_capped", marker(s))
+
+    -- Disable live while paused (no stats rebuild): raw values restored immediately.
+    CBRPhysRes.SetEnabled(0, false)
+    out("restored", fields(s))
+    out("marker_restored", marker(s))
+    out("allow_list_off", s.m_bAllowEffectListCall)
+    out("ini_off", ini.Gameplay and ini.Gameplay.PhysicalResCap or "nil")
+    out("synced_off", table.concat(synced, ","))
+
+    -- Subsequent passes while disabled leave values untouched.
+    CBRPhysRes.Apply(s)
+    out("still_raw", fields(s))
+
+    -- Re-enable live while paused: cap re-applied immediately.
+    s.m_bAllowEffectListCall = 0
+    CBRPhysRes.SetEnabled(1, false)
+    out("recapped", fields(s))
+    out("marker_recapped", marker(s))
+    out("allow_list_on", s.m_bAllowEffectListCall)
+    out("ini_on", ini.Gameplay and ini.Gameplay.PhysicalResCap or "nil")
+end
 
 local function failure(kind)
     local s, data, writes = newSprite()

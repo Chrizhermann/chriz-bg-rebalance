@@ -170,6 +170,43 @@ local function age(sprite, id, stats, old, delta)
 end
 
 C.commits, C.actors, C.sessions = 0, 0, 0
+C.userEnabled = true
+
+local function normalizeFlag(val, defaultVal)
+    if val == nil then return defaultVal end
+    if type(val) == "boolean" then return val and 1 or 0 end
+    local n = tonumber(val)
+    if n == nil then return defaultVal end
+    return (n ~= 0) and 1 or 0
+end
+
+function C.LoadPreference()
+    if type(Infinity_GetINIValue) == "function" then
+        local ok, val = pcall(Infinity_GetINIValue, "Quality of Life", "RoundClock", 1)
+        if ok and val ~= nil then
+            C.userEnabled = normalizeFlag(val, 1) ~= 0
+        end
+    end
+    return C.userEnabled ~= false
+end
+
+function C.IsEnabled()
+    return C.userEnabled ~= false
+end
+
+function C.SetEnabled(flag, skipPersist)
+    local active = normalizeFlag(flag, 1) ~= 0
+    C.userEnabled = active
+    if not skipPersist and type(Infinity_SetINIValue) == "function" then
+        pcall(Infinity_SetINIValue, "Quality of Life", "RoundClock", active and 1 or 0)
+    end
+    if C.installed and C.block and mem and mem.u32(C.block + 4) == 0 then
+        mem.w32(C.block, active and 1 or 0)
+        if not active then pending = nil end
+    end
+    return C.Status()
+end
+
 function C.SessionEnded()
     pending = nil
     C.commits, C.actors, C.sessions = 0, 0, C.sessions + 1
@@ -615,7 +652,7 @@ local function patch(a)
     EEex_EnableCodeProtection()
     if not ok then error(reason, 0) end
     C.addresses, C.installed = a, true
-    mem.w32(block, 1)
+    mem.w32(block, C.IsEnabled() and 1 or 0)
 
     local okUi, errUi = pcall(setupToolbar, a, block)
     if not okUi then
@@ -644,6 +681,7 @@ function C.Start()
             "missing EEex_LuaCallReturnType.Number")
         C.UseMemory({ptr=EEex_ReadPtr, u8=EEex_ReadU8, s16=EEex_Read16, i32=EEex_Read32,
             u32=EEex_ReadU32, w16=EEex_WriteU16, w32=EEex_Write32})
+        C.LoadPreference()
         patch(C.Inspect())
     end)
     if ok then

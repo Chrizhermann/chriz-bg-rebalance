@@ -146,10 +146,102 @@ function C.Reset()
     resetStats()
 end
 
+C.userEnabled = true
+C.pendingEnabled = nil
+
+local function normalizeFlag(val, defaultVal)
+    if val == nil then return defaultVal end
+    if type(val) == "boolean" then return val and 1 or 0 end
+    local n = tonumber(val)
+    if n == nil then return defaultVal end
+    return (n ~= 0) and 1 or 0
+end
+
+function C.LoadPreference()
+    if type(Infinity_GetINIValue) == "function" then
+        local ok, val = pcall(Infinity_GetINIValue, "Gameplay", "TrueTimeStop", 1)
+        if ok and val ~= nil then
+            C.userEnabled = normalizeFlag(val, 1) ~= 0
+        end
+    end
+    return C.userEnabled ~= false
+end
+
+function C.IsTimeStopRunning()
+    if not (mem and C.chitinGlobal) then return false end
+    local ok, running = pcall(function()
+        local chitin = mem.ptr(C.chitinGlobal)
+        if not chitin or chitin == 0 then return false end
+        local game = mem.ptr(chitin + 0x1090)
+        if not game or game == 0 then return false end
+        return mem.u32(game + 0x9690) ~= 0
+    end)
+    return ok and running == true
+end
+
+function C.IsEnabled()
+    local chm = _G.CBRCHM
+    if type(chm) == "table" and type(chm.OPTION_DEFAULTS) == "table"
+            and chm.OPTION_DEFAULTS.TrueTimeStop ~= nil
+            and type(chm.IsRuleActive) == "function" then
+        local ok, active = pcall(chm.IsRuleActive, "TrueTimeStop")
+        if ok then return active == true end
+    end
+    return C.userEnabled ~= false
+end
+
+function C.ApplyEnabledState(active)
+    if not (C.installed and not C.failed and C.block and mem) then return false end
+    if active and C.broken ~= nil then return false end
+    local currentlyEnabled = mem.u32(C.block) == 1
+    if active then
+        if not currentlyEnabled then
+            C.Activate(C.timedOffset or BUILD.timedList, C.equippedOffset or BUILD.equippedList)
+        end
+        return true
+    end
+    if currentlyEnabled then
+        EEex_Write32(C.block, 0)
+        C.Reset()
+    end
+    return false
+end
+
+function C.FlushPending()
+    if C.pendingEnabled == nil then return C.IsEnabled() end
+    if C.IsTimeStopRunning() then return nil end
+    local want = C.pendingEnabled
+    C.pendingEnabled = nil
+    return C.ApplyEnabledState(want)
+end
+
+function C.SetEnabled(flag, skipPersist)
+    local active = normalizeFlag(flag, 1) ~= 0
+    C.userEnabled = active
+    if not skipPersist and type(Infinity_SetINIValue) == "function" then
+        pcall(Infinity_SetINIValue, "Gameplay", "TrueTimeStop", active and 1 or 0)
+    end
+    local want = C.IsEnabled()
+    if C.installed and not C.failed and C.block then
+        if C.IsTimeStopRunning() then
+            C.pendingEnabled = want
+        else
+            C.pendingEnabled = nil
+            C.ApplyEnabledState(want)
+        end
+    end
+    return C.Status()
+end
+
 -- EEex calls this after the engine destroyed a game session (quit, load): object IDs and pointers
--- start over; the correction itself stays enabled.
+-- start over; pending Time Stop changes apply cleanly before the next session starts.
 function C.SessionEnded()
     C.Reset()
+    if C.pendingEnabled ~= nil then
+        local want = C.pendingEnabled
+        C.pendingEnabled = nil
+        C.ApplyEnabledState(want)
+    end
     C.sessions = (C.sessions or 0) + 1
 end
 
@@ -316,6 +408,10 @@ function C.Entry(sprite, elapsed)
     C.current, C.currentSprite = nil, nil
     local world, game = worldTime()
     if not world then return 0 end
+    if C.pendingEnabled ~= nil and C.block and mem.u32(game + 0x9690) == 0 then
+        local applied = C.FlushPending()
+        if applied == false then return 0 end
+    end
     if trace and C.observe then
         local id = mem.u32(sprite + 0x48)
         if trace.watching(id) then
@@ -830,11 +926,20 @@ function C.Start()
         C.CheckEEex()
         local inspected = C.Inspect()
         C.CheckLayout()
+        C.LoadPreference()
         C.Patch(inspected)
-        C.Activate(BUILD.timedList, BUILD.equippedList)
+        if C.IsEnabled() then
+            C.Activate(BUILD.timedList, BUILD.equippedList)
+        else
+            C.timedOffset, C.equippedOffset = BUILD.timedList, BUILD.equippedList
+            C.Reset()
+            C.observe = false
+            EEex_Write32(C.block, 0)
+        end
     end)
     if ok then
-        log("on ("..BUILD.name.."): effects of creatures frozen by Time Stop wait; Haste and Slow "..
+        local stateWord = C.IsEnabled() and "on" or "paused by preference"
+        log(stateWord.." ("..BUILD.name.."): effects of creatures frozen by Time Stop wait; Haste and Slow "..
             "leave periodic effects at the normal rate")
     else
         C.refused = tostring(why)
@@ -853,7 +958,8 @@ local function count(t) local n = 0; for _ in pairs(t) do n = n + 1 end; return 
 C.Count = count
 
 function C.Status()
-    local out = {installed=C.installed, failed=C.failed or false, enabled=false, errors=0,
+    local out = {installed=C.installed, failed=C.failed or false, enabled=false,
+        pending_enabled=C.pendingEnabled, user_enabled=C.userEnabled ~= false, errors=0,
         refused=C.refused, broken=C.broken, sessions=C.sessions or 0, actors=count(actors),
         timed_offset=C.timedOffset, equipped_offset=C.equippedOffset, stats={}}
     for _, k in ipairs(STAT_NAMES) do out.stats[k] = stats[k] end

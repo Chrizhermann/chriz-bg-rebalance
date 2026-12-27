@@ -1141,3 +1141,87 @@ class SteamImageTests(unittest.TestCase):
     @unittest.skipUnless(IWD.is_file(), "Steam IWD:EE executable absent")
     def test_iwdee(self):
         self.check_file(IWD, 0x6A18D7E9, 0x3563000, 0x80, 0x6000)
+
+
+class LiveToggleTests(unittest.TestCase):
+    def test_live_toggle_ini_persistence_and_hub_registration(self):
+        for runtime in (Lua52, LuaJIT):
+            with self.subTest(runtime=runtime):
+                h = Host(runtime).world()
+                h.lua.execute("""
+                    iniStore = {}
+                    Infinity_GetINIValue = function(sec, key, def)
+                        local s = iniStore[sec]
+                        if s and s[key] ~= nil then return s[key] end
+                        return def
+                    end
+                    Infinity_SetINIValue = function(sec, key, val)
+                        iniStore[sec] = iniStore[sec] or {}
+                        iniStore[sec][key] = val
+                    end
+                """)
+                self.assertTrue(h.c.Status().enabled)
+                h.c.SetEnabled(0)
+                self.assertFalse(h.c.Status().enabled)
+                self.assertEqual(h.lua.eval("iniStore['Quality of Life']['RoundClock']"), 0)
+                h.c.SetEnabled(1)
+                self.assertTrue(h.c.Status().enabled)
+                self.assertEqual(h.lua.eval("iniStore['Quality of Life']['RoundClock']"), 1)
+                # Verify Lua-error fuse blocks re-enable
+                h.number(BLOCK + 4, 1)
+                h.number(BLOCK, 0)
+                h.c.SetEnabled(1)
+                self.assertFalse(h.c.Status().enabled)
+
+                # Fresh host starting with RoundClock=0 stays unarmed in block until enabled live.
+                h2 = Host(runtime).synthetic_pe()
+                h2.lua.execute("""
+                    iniStore = { ['Quality of Life'] = { ['RoundClock'] = 0 } }
+                    registeredOpts = {}
+                    addedTabs = {}
+                    Infinity_GetINIString = function(s, k, d)
+                        if s == 'Language' and k == 'Text' then return 'de_DE' end
+                        return d
+                    end
+                    Infinity_GetINIValue = function(sec, key, def)
+                        local s = iniStore[sec]
+                        if s and s[key] ~= nil then return s[key] end
+                        return def
+                    end
+                    Infinity_SetINIValue = function(sec, key, val)
+                        iniStore[sec] = iniStore[sec] or {}
+                        iniStore[sec][key] = val
+                    end
+                    local function mk() return { new = function(cfg) return cfg or {} end } end
+                    EEex_Options_Option = mk()
+                    EEex_Options_DisplayEntry = mk()
+                    EEex_Options_ToggleType = mk()
+                    EEex_Options_ToggleWidget = mk()
+                    EEex_Options_ClampedAccessor = mk()
+                    EEex_Options_NumberLuaStorage = mk()
+                    EEex_Options_Register = function(id, cfg)
+                        local v = Infinity_GetINIValue(cfg.storage.section, cfg.storage.key, cfg.default)
+                        local opt = {
+                            val = v,
+                            get = function(self) return self.val end,
+                            set = function(self, nv)
+                                self.val = nv
+                                Infinity_SetINIValue(cfg.storage.section, cfg.storage.key, nv)
+                                if cfg.onChange then cfg.onChange(self) end
+                            end,
+                        }
+                        registeredOpts[id] = opt
+                        return opt
+                    end
+                    EEex_Options_AddTab = function(label, provider)
+                        addedTabs[#addedTabs + 1] = { label = label, provider = provider }
+                    end
+                """)
+                h2.start()
+                self.assertTrue(h2.c.Status().installed)
+                self.assertFalse(h2.c.Status().enabled)
+                self.assertEqual(h2.g.CZQoL_Options.sections[1].id, "cbr_round_clock")
+                self.assertEqual(h2.g.uiStrings.CBRRC_TabTitle, "Runden-Uhr")
+                h2.lua.execute("registeredOpts['CBRRC_Enabled']:set(1)")
+                self.assertTrue(h2.c.Status().enabled)
+                self.assertEqual(h2.lua.eval("iniStore['Quality of Life']['RoundClock']"), 1)
