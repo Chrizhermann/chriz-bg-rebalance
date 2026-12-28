@@ -121,8 +121,12 @@ class _Sprite:
         self.cleared += 1
 
 
+def _safe_getattr(obj, name):
+    return getattr(obj, name, None)
+
+
 def _boot_runtime(*, init_ini=None):
-    lua = LuaRuntime(unpack_returned_tuples=True)
+    lua = LuaRuntime(unpack_returned_tuples=True, attribute_handlers=(_safe_getattr, setattr))
     g = lua.globals()
     ini = {"Challenge Mode": dict(init_ini or {})}
     globals_store = {}
@@ -132,7 +136,12 @@ def _boot_runtime(*, init_ini=None):
     portraits = {}
     listeners = {"init": [], "destroy": [], "action": [], "tick": [], "trans": [], "menu_loaded": [], "menu_reloaded": []}
     world = type("World", (), {"m_gameTime": 100})()
-    obj_game = type("Game", (), {"m_worldTime": world, "m_nCombatCounter": 0, "m_nTimeStopCaster": 0})()
+    obj_game = type("Game", (), {
+        "m_worldTime": world,
+        "m_nCombatCounter": 0,
+        "m_nTimeStopCaster": 0,
+        "m_characters": type("Chars", (), {"get": lambda self, i: 1 if int(i) == 0 else 0})(),
+    })()
     g["_py_world"] = world
     g["_py_game"] = obj_game
     lua.execute("""
@@ -253,6 +262,48 @@ def _boot_runtime(*, init_ini=None):
     function characterScreen:OnReformPartyButtonClick() _py_origClick() end
     """)
 
+    irn_files = {}
+    irn_dirs = set()
+    g["_py_irn_write"] = lambda p, d: (irn_files.__setitem__(p, d), True)[-1]
+    g["_py_irn_read"] = lambda p: irn_files.get(p)
+    g["_py_irn_mkdir"] = lambda p: (irn_dirs.add(p), True)[-1]
+    g["_py_irn_dirExists"] = lambda p: p in irn_dirs
+    g["_py_irn_copyDir"] = lambda s, d: (irn_dirs.add(d), True)[-1]
+    lua.execute("""
+    CBRCAP = {
+        isEet = true,
+        hasBg2Content = true,
+        hasToBBalthazar = true,
+        hasSodBridge = true,
+        hasBaeloth = true,
+        hasStaticStrictPotions330 = false,
+        hasDragonsHook = true,
+        hasEmotionHook = true,
+        hasStrictPotionsHook = true,
+        hasBackTravelHook = true,
+        hasBaelothHook = true,
+        hasXpCapsConfig = true,
+        hasXpCapsPolicy = true,
+    }
+    CZCombatQuickLoot = { SetEnabled = function() end }
+    CZSpellLearnXP = { SetEnabled = function() end }
+    CBRPhysRes = { SetEnabled = function() end }
+    CZSTL = { SetEnabled = function() end }
+    CBREMOEX = function() end
+    CBRDVGO = function() end
+    CBMBank_OnCapToggleChanged = function() end
+    CBRPGUNQ = function() end
+    CBMEWP = { SyncBackTravel = function() return true end }
+    CBMBAE = {}
+    CBRIRN = {
+        _profileRootOverride = "C:\\\\FakeTestDocs\\\\EET",
+        _writeOverride = function(p, d) return _py_irn_write(p, d) end,
+        _readOverride = function(p) return _py_irn_read(p) end,
+        _mkdirOverride = function(p) return _py_irn_mkdir(p) end,
+        _dirExistsOverride = function(p) return _py_irn_dirExists(p) end,
+        _copyDirOverride = function(s, d) return _py_irn_copyDir(s, d) end,
+    }
+    """)
     lua.execute((LUA_DIR / "M_CBRCHM.lua").read_text(encoding="utf-8"))
     for fn in listeners["init"]:
         fn()
@@ -628,6 +679,243 @@ class ChallengeModeRuntimeTests(unittest.TestCase):
         self.assertEqual(0, code_u, uout)
         self.assertEqual(g_asc.original["BALTH.DLG"], g_asc.snapshot()["BALTH.DLG"])
 
+        # Round 21 P2 #6: positive GlobalGT inside OR(2) splits into gated ConvinceBalth + preserved sibling branch.
+        res_or_pos = dict(ids_base)
+        res_or_pos["BALTH.DLG"] = _build_dlg([
+            'GlobalGT("ConvinceBalth","GLOBAL",3)',
+            'OR(2)\nGlobalGT("ConvinceBalth","GLOBAL",7)\nTrue()',
+        ])
+        tmp_op = tempfile.TemporaryDirectory(prefix="cbr-chm-balth-op-")
+        self.addCleanup(tmp_op.cleanup)
+        g_op = Game(Path(tmp_op.name), res_or_pos, public=True)
+        (g_op.root / "WeiDU.log").write_text("")
+        code_op, out_op = run_public(g_op, 370)
+        self.assertEqual(0, code_op, out_op)
+        op_parsed = _read_ttrigs(g_op.snapshot()["BALTH.DLG"])
+        self.assertGreaterEqual(len(op_parsed), 3)
+        self.assertTrue(any('GlobalGT("ConvinceBalth","GLOBAL",3)' in t and 'Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)' in t for t in op_parsed))
+        self.assertTrue(any('GlobalGT("ConvinceBalth","GLOBAL",7)' in t and 'Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)' in t for t in op_parsed))
+        self.assertTrue(any('!Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)' in t and "True()" in t for t in op_parsed))
+        self.assertIn("hasToBBalthazar = (1 == 1)", (g_op.override / "m_cbrcap.lua").read_text(encoding="utf-8"))
+        # Idempotence on split BALTH.DLG.
+        res_op_re = dict(ids_base)
+        res_op_re["BALTH.DLG"] = g_op.snapshot()["BALTH.DLG"]
+        tmp_op2 = tempfile.TemporaryDirectory(prefix="cbr-chm-balth-op2-")
+        self.addCleanup(tmp_op2.cleanup)
+        g_op2 = Game(Path(tmp_op2.name), res_op_re, public=True)
+        (g_op2.root / "WeiDU.log").write_text("")
+        code_op2, out_op2 = run_public(g_op2, 370)
+        self.assertEqual(0, code_op2, out_op2)
+        self.assertEqual(op_parsed, _read_ttrigs(g_op2.snapshot()["BALTH.DLG"]))
+
+        # Preceding unrelated OR(2) stays intact while following OR(2) with positive ConvinceBalth splits cleanly.
+        res_or_two = dict(ids_base)
+        res_or_two["BALTH.DLG"] = _build_dlg([
+            'OR(2)\nGlobal("FOO","GLOBAL",1)\nGlobal("BAR","GLOBAL",1)\nOR(2)\nGlobalGT("ConvinceBalth","GLOBAL",7)\nTrue()',
+        ])
+        tmp_ot = tempfile.TemporaryDirectory(prefix="cbr-chm-balth-ot-")
+        self.addCleanup(tmp_ot.cleanup)
+        g_ot = Game(Path(tmp_ot.name), res_or_two, public=True)
+        (g_ot.root / "WeiDU.log").write_text("")
+        code_ot, out_ot = run_public(g_ot, 370)
+        self.assertEqual(0, code_ot, out_ot)
+        ot_parsed = _read_ttrigs(g_ot.snapshot()["BALTH.DLG"])
+        self.assertEqual(2, len(ot_parsed))
+        self.assertTrue(any('OR(2)' in t and 'Global("FOO","GLOBAL",1)' in t and 'Global("BAR","GLOBAL",1)' in t and 'True()' in t and 'ConvinceBalth' not in t for t in ot_parsed))
+        self.assertTrue(any('OR(2)' in t and 'Global("FOO","GLOBAL",1)' in t and 'Global("BAR","GLOBAL",1)' in t and 'GlobalGT("ConvinceBalth","GLOBAL",7)' in t and 'Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)' in t for t in ot_parsed))
+
+        # Top-level state trigger OR(2) with positive ConvinceBalth splits without shifting existing state indices.
+        def _build_dlg_with_strig(st_trig: str) -> bytes:
+            n_st, n_tr = 2, 1
+            off_st = 0x34
+            off_tr = off_st + n_st * 16
+            off_strig = off_tr + n_tr * 32
+            off_ttrig = off_strig + 8
+            off_act = off_ttrig + n_tr * 8
+            sb = st_trig.encode("ascii")
+            tb = b"True()"
+            hdr = struct.pack(
+                "<8s11I", b"DLG V1.0", n_st, off_st, n_tr, off_tr,
+                off_strig, 1, off_ttrig, n_tr, off_act, 0, 0,
+            )
+            states = (
+                struct.pack("<4I", 1, 0, 1, 0)
+                + struct.pack("<4I", 2, 0, 0, 0xFFFFFFFF)
+            )
+            trans = struct.pack("<5I8sI", 0x02, 0xFFFFFFFF, 0, 0, 0, b"BALTH\0\0\0", 1)
+            strig_tbl = struct.pack("<2I", off_act, len(sb))
+            ttrig_tbl = struct.pack("<2I", off_act + len(sb), len(tb))
+            return bytes(hdr + states + trans + strig_tbl + ttrig_tbl + sb + tb)
+
+        res_st = dict(ids_base)
+        res_st["BALTH.DLG"] = _build_dlg_with_strig('OR(2)\nGlobalGT("ConvinceBalth","GLOBAL",5)\nGlobal("ALT","GLOBAL",1)')
+        tmp_st = tempfile.TemporaryDirectory(prefix="cbr-chm-balth-st-")
+        self.addCleanup(tmp_st.cleanup)
+        g_st = Game(Path(tmp_st.name), res_st, public=True)
+        (g_st.root / "WeiDU.log").write_text("")
+        code_st, out_st = run_public(g_st, 370)
+        self.assertEqual(0, code_st, out_st)
+        st_dlg = g_st.snapshot()["BALTH.DLG"]
+        n_st_out, off_st_out = struct.unpack_from("<II", st_dlg, 0x08)
+        off_strig_out, n_strig_out = struct.unpack_from("<II", st_dlg, 0x18)
+        self.assertEqual(3, n_st_out)
+        self.assertEqual(2, n_strig_out)
+        strigs_out = []
+        for i in range(n_strig_out):
+            so, sl = struct.unpack_from("<II", st_dlg, off_strig_out + i * 8)
+            strigs_out.append(st_dlg[so : so + sl].decode("ascii"))
+        self.assertTrue(any('Global("ALT","GLOBAL",1)' in s and '!Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)' in s and 'ConvinceBalth' not in s for s in strigs_out))
+        self.assertTrue(any('GlobalGT("ConvinceBalth","GLOBAL",5)' in s and 'Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)' in s for s in strigs_out))
+        # Existing state 0 keeps response 1 and trigger 0; state 1 stays empty (first_trans normalized to 1); cloned state 2 shares response 1 with its own cloned transition 1 and trigger 1.
+        self.assertEqual((1, 0, 1, 0), struct.unpack_from("<4I", st_dlg, off_st_out))
+        self.assertEqual((2, 1, 0, 0xFFFFFFFF), struct.unpack_from("<4I", st_dlg, off_st_out + 16))
+        self.assertEqual((1, 1, 1, 1), struct.unpack_from("<4I", st_dlg, off_st_out + 32))
+        self.assertTrue(any('Global("ALT","GLOBAL",1)' in s and 'Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)' in s and '!Global' not in s for s in strigs_out))
+
+        # Round 22 P1 #3: malformed BALTH.DLG state-trigger count overflows 32-bit math but never aborts component 370.
+        bad_dlg = bytearray(0x40)
+        bad_dlg[:8] = b"DLG V1.0"
+        struct.pack_into("<11I", bad_dlg, 8, 0, 0x34, 0, 0x34, 0x34, 0x20000002, 0x34, 0, 0x34, 0, 0)
+        bad_dlg.extend(b"ConvinceBalth")
+        res_bad = dict(ids_base)
+        res_bad["BALTH.DLG"] = bytes(bad_dlg)
+        tmp_bad = tempfile.TemporaryDirectory(prefix="cbr-chm-balth-bad-")
+        self.addCleanup(tmp_bad.cleanup)
+        g_bad = Game(Path(tmp_bad.name), res_bad, public=True)
+        (g_bad.root / "WeiDU.log").write_text("")
+        code_bad, out_bad = run_public(g_bad, 370)
+        self.assertEqual(0, code_bad, out_bad)
+        self.assertEqual(bytes(bad_dlg), g_bad.snapshot()["BALTH.DLG"])
+        self.assertIn("hasToBBalthazar = (1 == 1)", (g_bad.override / "m_cbrcap.lua").read_text(encoding="utf-8"))
+        self.assertIn("hasBalthazarGate = (0 == 1)", (g_bad.override / "m_cbrcap.lua").read_text(encoding="utf-8"))
+
+        # Round 22 P2 #8: OR(2) with TWO positive ConvinceBalth thresholds collapses cleanly to min(N) without rollback.
+        res_mp = dict(ids_base)
+        res_mp["BALTH.DLG"] = _build_dlg([
+            'GlobalGT("ConvinceBalth","GLOBAL",3)',
+            'OR(2)\nGlobalGT("ConvinceBalth","GLOBAL",7)\nGlobalGT("ConvinceBalth","GLOBAL",5)',
+        ])
+        tmp_mp = tempfile.TemporaryDirectory(prefix="cbr-chm-balth-mp-")
+        self.addCleanup(tmp_mp.cleanup)
+        g_mp = Game(Path(tmp_mp.name), res_mp, public=True)
+        (g_mp.root / "WeiDU.log").write_text("")
+        code_mp, out_mp = run_public(g_mp, 370)
+        self.assertEqual(0, code_mp, out_mp)
+        mp_parsed = _read_ttrigs(g_mp.snapshot()["BALTH.DLG"])
+        self.assertEqual(2, len(mp_parsed))
+        self.assertTrue(any('GlobalGT("ConvinceBalth","GLOBAL",5)' in t and 'Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)' in t for t in mp_parsed))
+        self.assertIn("hasToBBalthazar = (1 == 1)", (g_mp.override / "m_cbrcap.lua").read_text(encoding="utf-8"))
+
+        # Round 22 P2 #9: OR(2) with True() + positive ConvinceBalth keeps split branches mutually exclusive (!True()).
+        res_mx = dict(ids_base)
+        res_mx["BALTH.DLG"] = _build_dlg(['OR(2)\nTrue()\nGlobalGT("ConvinceBalth","GLOBAL",7)'])
+        tmp_mx = tempfile.TemporaryDirectory(prefix="cbr-chm-balth-mx-")
+        self.addCleanup(tmp_mx.cleanup)
+        g_mx = Game(Path(tmp_mx.name), res_mx, public=True)
+        (g_mx.root / "WeiDU.log").write_text("")
+        code_mx, out_mx = run_public(g_mx, 370)
+        self.assertEqual(0, code_mx, out_mx)
+        mx_parsed = _read_ttrigs(g_mx.snapshot()["BALTH.DLG"])
+        self.assertEqual(2, len(mx_parsed))
+        self.assertTrue(any('!Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)' in t and "True()" in t and 'ConvinceBalth' not in t for t in mx_parsed))
+        self.assertTrue(any("True()" in t and "!True()" not in t and 'GlobalGT("ConvinceBalth","GLOBAL",7)' in t and 'Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)' in t and '!Global' not in t for t in mx_parsed))
+
+        # Round 19 P2 #5: negative !GlobalGT inside OR(2) becomes OR(3) and reinstalls idempotently.
+        res_or_neg = dict(ids_base)
+        res_or_neg["BALTH.DLG"] = _build_dlg(['OR(2)\n!GlobalGT("ConvinceBalth","GLOBAL",7)\nTrue()'])
+        tmp_on = tempfile.TemporaryDirectory(prefix="cbr-chm-balth-on-")
+        self.addCleanup(tmp_on.cleanup)
+        g_on = Game(Path(tmp_on.name), res_or_neg, public=True)
+        (g_on.root / "WeiDU.log").write_text("")
+        code_on, out_on = run_public(g_on, 370)
+        self.assertEqual(0, code_on, out_on)
+        on_parsed = _read_ttrigs(g_on.snapshot()["BALTH.DLG"])
+        self.assertIn("OR(3)", on_parsed[0])
+        self.assertIn('!GlobalGT("ConvinceBalth","GLOBAL",7)', on_parsed[0])
+        self.assertIn('!Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)', on_parsed[0])
+        self.assertIn("True()", on_parsed[0])
+        res_on_re = dict(ids_base)
+        res_on_re["BALTH.DLG"] = g_on.snapshot()["BALTH.DLG"]
+        tmp_on2 = tempfile.TemporaryDirectory(prefix="cbr-chm-balth-on2-")
+        self.addCleanup(tmp_on2.cleanup)
+        g_on2 = Game(Path(tmp_on2.name), res_on_re, public=True)
+        (g_on2.root / "WeiDU.log").write_text("")
+        code_on2, out_on2 = run_public(g_on2, 370)
+        self.assertEqual(0, code_on2, out_on2)
+        self.assertEqual(on_parsed, _read_ttrigs(g_on2.snapshot()["BALTH.DLG"]))
+
+        # Round 23 P2 #8: 17 all-positive OR groups collapse in one pass; zero offsets on empty tables accepted.
+        res_17 = dict(ids_base)
+        trig_17 = "\n".join(f'OR(2)\nGlobalGT("ConvinceBalth","GLOBAL",{k})\nGlobalGT("ConvinceBalth","GLOBAL",{k + 1})' for k in range(1, 18))
+        res_17["BALTH.DLG"] = _build_dlg([trig_17])
+        # Zero out oa (action table offset) with na=0 to verify empty-table zero offset tolerance.
+        b17 = bytearray(res_17["BALTH.DLG"])
+        struct.pack_into("<II", b17, 0x28, 0, 0)
+        res_17["BALTH.DLG"] = bytes(b17)
+        with tempfile.TemporaryDirectory(prefix="cbr-370-balth17-") as raw17:
+            g17 = Game(Path(raw17), res_17, public=True)
+            (g17.root / "WeiDU.log").write_text("")
+            rc17, out17 = run_public(g17, 370)
+            self.assertEqual(0, rc17, out17)
+            cap17 = (g17.override / "m_cbrcap.lua").read_text(encoding="utf-8")
+            self.assertIn("hasToBBalthazar = (1 == 1)", cap17)
+            self.assertIn("hasBalthazarGate = (1 == 1)", cap17)
+            t17 = _read_ttrigs(g17.snapshot()["BALTH.DLG"])
+            self.assertEqual(1, len(t17))
+            self.assertIn('CBR_CHM_NO_BALTH_ALLY', t17[0])
+
+        # Round 23 P2 #9: mixed OR pass 2 must not leak transition 0's sibling scalar from pass 1.
+        res_p9 = dict(ids_base)
+        res_p9["BALTH.DLG"] = _build_dlg([
+            'OR(2)\nGlobal("A","GLOBAL",1)\nGlobalGT("ConvinceBalth","GLOBAL",2)',
+            'OR(2)\nGlobal("B","GLOBAL",1)\nGlobalGT("ConvinceBalth","GLOBAL",3)\nOR(2)\nGlobal("C","GLOBAL",1)\nGlobalGT("ConvinceBalth","GLOBAL",4)',
+        ])
+        with tempfile.TemporaryDirectory(prefix="cbr-370-balth-p9-") as rawp9:
+            gp9 = Game(Path(rawp9), res_p9, public=True)
+            (gp9.root / "WeiDU.log").write_text("")
+            rcp9, outp9 = run_public(gp9, 370)
+            self.assertEqual(0, rcp9, outp9)
+            b_out9 = gp9.snapshot()["BALTH.DLG"]
+            ttrigs9 = _read_ttrigs(b_out9)
+            self.assertEqual(4, len(ttrigs9))  # O(1) Shannon expansion: t0 -> 2 transitions, t1 (2 mixed ORs) -> 2 transitions!
+            self.assertEqual(2, sum(1 for t in ttrigs9 if 'Global("A","GLOBAL",1)' in t))
+            self.assertEqual(2, sum(1 for t in ttrigs9 if 'Global("B","GLOBAL",1)' in t))
+
+        # Round 24 P2 #3: 17 mixed OR(2) groups in one transition expand in O(1) to 2 mutually-exclusive transitions.
+        res_m17 = dict(ids_base)
+        trig_m17 = "\n".join(
+            f'OR(2)\nGlobalGT("ConvinceBalth","GLOBAL",{k})\nGlobal("M{k}","GLOBAL",1)'
+            for k in range(1, 18)
+        )
+        res_m17["BALTH.DLG"] = _build_dlg([trig_m17])
+        with tempfile.TemporaryDirectory(prefix="cbr-370-balth-m17-") as rawm17:
+            gm17 = Game(Path(rawm17), res_m17, public=True)
+            (gm17.root / "WeiDU.log").write_text("")
+            rcm17, outm17 = run_public(gm17, 370)
+            self.assertEqual(0, rcm17, outm17)
+            capm17 = (gm17.override / "m_cbrcap.lua").read_text(encoding="utf-8")
+            self.assertIn("hasBalthazarGate = (1 == 1)", capm17)
+            tm17 = _read_ttrigs(gm17.snapshot()["BALTH.DLG"])
+            self.assertEqual(2, len(tm17))
+            self.assertTrue(any(t.strip().startswith('Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)') and 'ConvinceBalth' in t for t in tm17))
+            self.assertTrue(any(t.strip().startswith('!Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)') and 'ConvinceBalth' not in t and 'Global("M17","GLOBAL",1)' in t for t in tm17))
+
+        # Round 20 P2 #6: balanced nested parentheses like See(NearestEnemyOf(Myself)) are preserved intact.
+        ids_see = dict(ids_base)
+        ids_see["TRIGGER.IDS"] = ids_base["TRIGGER.IDS"] + b"0x401C See(O:Object*)\n"
+        ids_see["OBJECT.IDS"] = b"IDS V1.0\n0 Nothing\n1 Myself\n16 NearestEnemyOf(O:Object*)\n"
+        res_see = dict(ids_see)
+        res_see["BALTH.DLG"] = _build_dlg(['See(NearestEnemyOf(Myself))\nGlobalGT("ConvinceBalth","GLOBAL",3)'])
+        tmp_see = tempfile.TemporaryDirectory(prefix="cbr-chm-balth-see-")
+        self.addCleanup(tmp_see.cleanup)
+        g_see = Game(Path(tmp_see.name), res_see, public=True)
+        (g_see.root / "WeiDU.log").write_text("")
+        code_see, out_see = run_public(g_see, 370)
+        self.assertEqual(0, code_see, out_see)
+        see_parsed = _read_ttrigs(g_see.snapshot()["BALTH.DLG"])
+        self.assertIn("See(NearestEnemyOf(Myself))", see_parsed[0])
+        self.assertIn('Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)', see_parsed[0])
+
         # Vanilla BALTH.DLG (no ConvinceBalth) stays byte-identical
         res_van = dict(ids_base)
         res_van["BALTH.DLG"] = _build_dlg(["True()"])
@@ -721,7 +1009,7 @@ class ChallengeModeRuntimeTests(unittest.TestCase):
         sync_log = {"czstl": [], "czql": [], "czsxp": [], "xpcap": [], "phys": [], "czstl_opt": []}
 
         world = type("World", (), {"m_gameTime": 100})()
-        obj_game = type("Game", (), {"m_worldTime": world, "m_nCombatCounter": 0, "m_nTimeStopCaster": 0})()
+        obj_game = type("Game", (), {"m_worldTime": world, "m_nCombatCounter": 0, "m_nTimeStopCaster": 0, "m_characters": None})()
         g["_py_world"] = world
         g["_py_game"] = obj_game
         lua.execute("""
@@ -807,21 +1095,59 @@ class ChallengeModeRuntimeTests(unittest.TestCase):
         function EEex_Menu_AddTranslationLoadedListener(f) return _py_addTrans(f) end
         function EEex_Menu_AddAfterMainFileLoadedListener(f) return _py_addMenuLoaded(f) end
         function EEex_Menu_AddAfterMainFileReloadedListener(f) return _py_addMenuReloaded(f) end
+        CBRCAP = {
+            isEet = true,
+            hasBg2Content = true,
+            hasToBBalthazar = true,
+            hasSodBridge = true,
+            hasBaeloth = true,
+            hasStaticStrictPotions330 = false,
+            hasDragonsHook = true,
+            hasEmotionHook = true,
+            hasStrictPotionsHook = true,
+            hasBackTravelHook = true,
+            hasBaelothHook = true,
+            hasXpCapsConfig = true,
+            hasXpCapsPolicy = true,
+        }
+        CBREMOEX = function() end
+        CBRDVGO = function() end
+        CBRPGUNQ = function() end
+        CBRARN = { SetConfig = function() return true end }
+        CBMEWP = { SyncBackTravel = function() return true end }
+        CBMBAE = {}
         CZSTL = { SetEnabled = function(v, fromSync) _py_sync("czstl", v, fromSync) end }
         CZCombatQuickLoot = { SetEnabled = function(v) _py_sync("czql", v) end }
         CZSpellLearnXP = { SetEnabled = function(v) _py_sync("czsxp", v) end }
         CBRPhysRes = { SetEnabled = function(v) _py_sync("phys", v) end }
         function CBMBank_OnCapToggleChanged(v) _py_sync("xpcap", v) end
         """)
+        irn_files2 = {}
+        irn_dirs2 = set()
+        g["_py_irn2_write"] = lambda p, d: (irn_files2.__setitem__(p, d), True)[-1]
+        g["_py_irn2_read"] = lambda p: irn_files2.get(p)
+        g["_py_irn2_mkdir"] = lambda p: (irn_dirs2.add(p), True)[-1]
+        g["_py_irn2_dirExists"] = lambda p: p in irn_dirs2
+        g["_py_irn2_copyDir"] = lambda s, d: (irn_dirs2.add(d), True)[-1]
+        lua.execute("""
+        CBRIRN = {
+            _profileRootOverride = "C:\\\\FakeTestDocs\\\\EET",
+            _writeOverride = function(p, d) return _py_irn2_write(p, d) end,
+            _readOverride = function(p) return _py_irn2_read(p) end,
+            _mkdirOverride = function(p) return _py_irn2_mkdir(p) end,
+            _dirExistsOverride = function(p) return _py_irn2_dirExists(p) end,
+            _copyDirOverride = function(s, d) return _py_irn2_copyDir(s, d) end,
+        }
+        """)
         lua.execute((LUA_DIR / "M_CBRCHM.lua").read_text(encoding="utf-8"))
         for fn in listeners["init"]:
             fn()
         cbrchm = g["CBRCHM"]
         cols = tabs[0][1]()
-        self.assertEqual(8, len(cols[1]))
-        self.assertEqual(7, len(cols[2]))
-        self.assertEqual(15, len(cbrchm._OPTION_IDS))
-        self.assertEqual(12, len(cbrchm.CORE_PURITY_KEYS))
+        self.assertEqual(12, len(cols[1]))
+        self.assertEqual(11, len(cols[2]))
+        self.assertEqual(22, len(cbrchm._OPTION_IDS))
+        self.assertEqual(18, len(cbrchm.CORE_PURITY_KEYS))
         cbrchm.OnTick()
         self.assertEqual(1, globals_store["CEBG_CHALLENGE_PURE"])
         self.assertEqual(0, globals_store.get("CEBG_CHALLENGE_TAINTED", 0))
@@ -831,13 +1157,19 @@ class ChallengeModeRuntimeTests(unittest.TestCase):
         self.assertEqual((True, None), sync_log["xpcap"][-1])
         self.assertEqual((True, None), sync_log["phys"][-1])
 
-        # Turning off optional non-tainting toggle skips confirmation prompt.
+        # Turning off optional non-downgrading toggle skips confirmation prompt.
         self.assertFalse(cbrchm.ShouldConfirmTaint("BlockWands", 1))
         self.assertFalse(cbrchm.ShouldConfirmTaint("TimeStopNoHostile", 1))
         self.assertFalse(cbrchm.ShouldConfirmTaint("DungeonPursuit", 1))
+        self.assertFalse(cbrchm.ShouldConfirmTaint("BugEmergencyConsole", 1))
 
-        # Turning off any of the 5 new core switches on an untainted save triggers prompt.
-        for key in ("NoCombatQuickLoot", "OncePerSpellLearnXP", "ChapterXpCaps", "PhysicalResCap", "StoreVigilance"):
+        # Turning off any baseline or brutal rule on Gold triggers confirmation prompt.
+        for key in (
+            "NoCombatQuickLoot", "OncePerSpellLearnXP", "ChapterXpCaps",
+            "PhysicalResCap", "StoreVigilance",
+            "EmotionNoStack", "LethalDragonMelee", "BridgeSequencers",
+            "StrictPotions", "BackTravelClosed", "BaelothSpellbook",
+        ):
             self.assertTrue(cbrchm.ShouldConfirmTaint(key, 1), key)
             self.assertFalse(cbrchm.ShouldConfirmTaint(key, 0), key)
 
@@ -869,6 +1201,9 @@ class ChallengeModeRuntimeTests(unittest.TestCase):
         self.assertFalse(g["CBMBank_ChallengeCapActive"])
         self.assertEqual(0, globals_store["CEBG_CHALLENGE_PURE"])
         self.assertEqual(1, globals_store["CEBG_CHALLENGE_TAINTED"])
+        self.assertEqual(3, globals_store["CEBG_RUN_TIER"])
+        self.assertNotIn("tainted", cbrchm.GetTaintConfirmBodyText().lower())
+        self.assertNotIn("dreckig", cbrchm.GetTaintConfirmBodyText().lower())
 
         # Already-tainted save does not prompt again.
         self.assertFalse(cbrchm.ShouldConfirmTaint("StoreVigilance", 1))
@@ -886,6 +1221,187 @@ class ChallengeModeRuntimeTests(unittest.TestCase):
             fn()
         self.assertFalse(cbrchm._state.taintConfirmedInSession)
         self.assertIsNone(cbrchm._state.pendingToggleFn)
+
+    def test_370_survives_corrupt_sc_ar6200_and_emits_cbrcap(self):
+        with tempfile.TemporaryDirectory(prefix="cbr-370-r16-") as raw:
+            corrupt_bcs = b"SC\nNOT_A_VALID_COMPILED_BLOCK\n"
+            game = Game(Path(raw), {"M___EEex.lua": b"-- eeex marker\n", "AR6200.BCS": corrupt_bcs}, public=True)
+            code, output = run_public(game, 370)
+            self.assertEqual(0, code, output)
+            self.assertEqual(corrupt_bcs, (game.override / "ar6200.bcs").read_bytes())
+            cap_path = game.override / "m_cbrcap.lua"
+            self.assertTrue(cap_path.is_file())
+            cap_text = cap_path.read_text(encoding="utf-8")
+            self.assertIn("CBRCAP", cap_text)
+            self.assertIn("isEet", cap_text)
+            self.assertIn("hasBg2Content", cap_text)
+            self.assertIn("hasXpCapsConfig", cap_text)
+            self.assertIn("hasXpCapsPolicy", cap_text)
+            self.assertIn("hasXpCapsPolicy = (0 == 1)", cap_text)
+
+    def test_370_cbrcap_checks_bridge_cre_attachment_and_xp_caps_policy(self):
+        # P2-09: compiled BCS files without CRE 0x248 attachment and CBMBKCFG without chapter_caps stay false.
+        cre_unattached = bytearray(0x2D4); cre_unattached[:8] = b"CRE V1.0"; cre_unattached[0x248:0x250] = b"WTASIGHT"
+        cre_fm = bytearray(0x2D4); cre_fm[:8] = b"CRE V1.0"; cre_fm[0x248:0x250] = b"CSR26FMX"
+        cre_cm = bytearray(0x2D4); cre_cm[:8] = b"CRE V1.0"; cre_cm[0x248:0x250] = b"CSR26CMX"
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap0-") as raw0:
+            g0 = Game(Path(raw0), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CSR26FMX.BCS": b"SC\n", "CSR26CMX.BCS": b"SC\n",
+                "CSR26FMI.CRE": bytes(cre_unattached), "CSR26CMI.CRE": bytes(cre_unattached),
+                "CBMBKCFG.lua": b"return { banking = true }\n",
+            }, public=True)
+            rc0, out0 = run_public(g0, 370)
+            self.assertEqual(0, rc0, out0)
+            t0 = (g0.override / "m_cbrcap.lua").read_text(encoding="utf-8")
+            self.assertIn("hasSodBridge = (0 == 1)", t0)
+            self.assertIn("hasXpCapsConfig = (1 == 1)", t0)
+            self.assertIn("hasXpCapsPolicy = (0 == 1)", t0)
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap1-") as raw1:
+            g1 = Game(Path(raw1), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CSR26FMX.BCS": b"SC\n", "CSR26CMX.BCS": b"SC\n",
+                "CSR26FMI.CRE": bytes(cre_fm), "CSR26CMI.CRE": bytes(cre_cm),
+                "CBMBKCFG.lua": b'CBMBank_Config={schema=1,policy="chapter_caps"}\n',
+            }, public=True)
+            rc1, out1 = run_public(g1, 370)
+            self.assertEqual(0, rc1, out1)
+            t1 = (g1.override / "m_cbrcap.lua").read_text(encoding="utf-8")
+            self.assertIn("hasXpCapsPolicy = (1 == 1)", t1)
+            self.assertIn("isSod = (", t1)
+        # P2-06: block/line comments mentioning chapter_caps and policy="bg1_sod" must stay false.
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap2-") as raw2:
+            g2 = Game(Path(raw2), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CBMBKCFG.lua": b'--[[ chapter_caps ]] CBMBank_Config={schema=1,policy="bg1_sod"} --[[ policy="chapter_caps" ]]\n',
+            }, public=True)
+            rc2, out2 = run_public(g2, 370)
+            self.assertEqual(0, rc2, out2)
+            t2 = (g2.override / "m_cbrcap.lua").read_text(encoding="utf-8")
+            self.assertIn("hasXpCapsPolicy = (0 == 1)", t2)
+        # Round 18 P2: oldpolicy="chapter_caps" and --[==[ ... ]==] comments must stay false.
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap3-") as raw3:
+            g3 = Game(Path(raw3), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CBMBKCFG.lua": b'CBMBank_Config={schema=1,policy="bg1_sod_soa",oldpolicy="chapter_caps"}\n--[==[\npolicy="chapter_caps"\n]==]\n',
+            }, public=True)
+            rc3, out3 = run_public(g3, 370)
+            self.assertEqual(0, rc3, out3)
+            t3 = (g3.override / "m_cbrcap.lua").read_text(encoding="utf-8")
+            self.assertIn("hasXpCapsPolicy = (0 == 1)", t3)
+        # Round 19 P2 #3/#4: truthy `and` override, CBMBank_Config.policy override, other.policy ignored, corrupt BALTH.DLG unavailable.
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap4-") as raw4:
+            g4 = Game(Path(raw4), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CBMBKCFG.lua": b'CBMBank_Config={schema=1,policy="chapter_caps" and "bg1_sod"}\nother.policy="chapter_caps"\n',
+                "BALTH.DLG": b"NOT_A_VALID_DLG_FILE",
+            }, public=True)
+            rc4, out4 = run_public(g4, 370)
+            self.assertEqual(0, rc4, out4)
+            t4 = (g4.override / "m_cbrcap.lua").read_text(encoding="utf-8")
+            self.assertIn("hasXpCapsPolicy = (0 == 1)", t4)
+            self.assertIn("hasToBBalthazar = (1 == 1)", t4)
+            self.assertIn("hasBalthazarGate = (0 == 1)", t4)
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap5-") as raw5:
+            g5 = Game(Path(raw5), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CBMBKCFG.lua": b'CBMBank_Config={schema=1,policy="chapter_caps"}\nCBMBank_Config.policy="bg1_sod"\n',
+            }, public=True)
+            rc5, out5 = run_public(g5, 370)
+            self.assertEqual(0, rc5, out5)
+            t5 = (g5.override / "m_cbrcap.lua").read_text(encoding="utf-8")
+            self.assertIn("hasXpCapsPolicy = (0 == 1)", t5)
+        # Round 20 P2 #5: unrelated local table and dynamic bracket reassignment must stay false.
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap6-") as raw6:
+            g6 = Game(Path(raw6), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CBMBKCFG.lua": b'CBMBank_Config={policy="bg1_sod"}\nlocal unrelated={policy="chapter_caps"}\n',
+            }, public=True)
+            rc6, out6 = run_public(g6, 370)
+            self.assertEqual(0, rc6, out6)
+            t6 = (g6.override / "m_cbrcap.lua").read_text(encoding="utf-8")
+            self.assertIn("hasXpCapsPolicy = (0 == 1)", t6)
+        # Round 21 P2 #5: nested CBMBank_Config inside unrelated table stays false; ["policy"] inside CBMBank_Config matches.
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap8-") as raw8:
+            g8 = Game(Path(raw8), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CBMBKCFG.lua": b'CBMBank_Config={policy="bg1_sod"}\nlocal unrelated={CBMBank_Config={policy="chapter_caps"}}\n',
+            }, public=True)
+            rc8, out8 = run_public(g8, 370)
+            self.assertEqual(0, rc8, out8)
+            self.assertIn("hasXpCapsPolicy = (0 == 1)", (g8.override / "m_cbrcap.lua").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap9-") as raw9:
+            g9 = Game(Path(raw9), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CBMBKCFG.lua": b'CBMBank_Config={["policy"]="chapter_caps"}\n',
+            }, public=True)
+            rc9, out9 = run_public(g9, 370)
+            self.assertEqual(0, rc9, out9)
+            self.assertIn("hasXpCapsPolicy = (1 == 1)", (g9.override / "m_cbrcap.lua").read_text(encoding="utf-8"))
+        # Hardening: local CBMBank_Config and RHS arr["policy"] inside CBMBank_Config must stay false.
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap10-") as raw10:
+            g10 = Game(Path(raw10), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CBMBKCFG.lua": b'CBMBank_Config={policy="bg1_sod"}\nlocal CBMBank_Config={policy="chapter_caps"}\n',
+            }, public=True)
+            rc10, out10 = run_public(g10, 370)
+            self.assertEqual(0, rc10, out10)
+            self.assertIn("hasXpCapsPolicy = (0 == 1)", (g10.override / "m_cbrcap.lua").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap11-") as raw11:
+            g11 = Game(Path(raw11), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CBMBKCFG.lua": b'CBMBank_Config={policy="bg1_sod",other=arr["policy"]}\n',
+            }, public=True)
+            rc11, out11 = run_public(g11, 370)
+            self.assertEqual(0, rc11, out11)
+            self.assertIn("hasXpCapsPolicy = (0 == 1)", (g11.override / "m_cbrcap.lua").read_text(encoding="utf-8"))
+        # Round 22 P2 #7: do ... local CBMBank_Config = {}; CBMBank_Config.policy = "chapter_caps" end stays false.
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap12-") as raw12:
+            g12 = Game(Path(raw12), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CBMBKCFG.lua": b'CBMBank_Config={policy="bg1_sod"}\ndo\n  local CBMBank_Config={}\n  CBMBank_Config.policy="chapter_caps"\nend\n',
+            }, public=True)
+            rc12, out12 = run_public(g12, 370)
+            self.assertEqual(0, rc12, out12)
+            self.assertIn("hasXpCapsPolicy = (0 == 1)", (g12.override / "m_cbrcap.lua").read_text(encoding="utf-8"))
+        # Verify global CBMBank_Config.policy after do...end block still counts.
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap13-") as raw13:
+            g13 = Game(Path(raw13), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CBMBKCFG.lua": b'CBMBank_Config={policy="bg1_sod"}\ndo\n  local CBMBank_Config={}\n  CBMBank_Config.policy="bg1_sod"\nend\nCBMBank_Config.policy="chapter_caps"\n',
+            }, public=True)
+            rc13, out13 = run_public(g13, 370)
+            self.assertEqual(0, rc13, out13)
+            self.assertIn("hasXpCapsPolicy = (1 == 1)", (g13.override / "m_cbrcap.lua").read_text(encoding="utf-8"))
+
+
+        # Round 23 P2 #7: receiver-qualified backup.CBMBank_Config and uncalled function must stay false.
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap14-") as raw14:
+            g14 = Game(Path(raw14), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CBMBKCFG.lua": b'CBMBank_Config={policy="bg1_sod"}\nbackup.CBMBank_Config={policy="chapter_caps"}\nfunction unused() CBMBank_Config={policy="chapter_caps"} end\n',
+            }, public=True)
+            rc14, out14 = run_public(g14, 370)
+            self.assertEqual(0, rc14, out14)
+            self.assertIn("hasXpCapsPolicy = (0 == 1)", (g14.override / "m_cbrcap.lua").read_text(encoding="utf-8"))
+
+        # Round 24 P2 #2: uncalled function inside CBMBank_Config table and shadowed local _G must stay false.
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap15-") as raw15:
+            g15 = Game(Path(raw15), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CBMBKCFG.lua": b'CBMBank_Config = {\n  policy = "bg1_sod",\n  f = function() local x = 0; policy = "chapter_caps" end\n}\n',
+            }, public=True)
+            rc15, out15 = run_public(g15, 370)
+            self.assertEqual(0, rc15, out15)
+            self.assertIn("hasXpCapsPolicy = (0 == 1)", (g15.override / "m_cbrcap.lua").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory(prefix="cbr-370-cap16-") as raw16:
+            g16 = Game(Path(raw16), {
+                "M___EEex.lua": b"-- eeex\n",
+                "CBMBKCFG.lua": b'CBMBank_Config = { policy = "bg1_sod" }\nlocal _G = {}\n_G.CBMBank_Config = { policy = "chapter_caps" }\n',
+            }, public=True)
+            rc16, out16 = run_public(g16, 370)
+            self.assertEqual(0, rc16, out16)
+            self.assertIn("hasXpCapsPolicy = (0 == 1)", (g16.override / "m_cbrcap.lua").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

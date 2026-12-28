@@ -1,0 +1,39 @@
+menu
+{
+    name 'CBRCRT_MENU'
+    align center center
+    modal
+    onOpen ""
+
+    label
+    {
+        area 0 0 700 360
+        mosaic GUIERR6
+    }
+
+    label
+    {
+        area 36 22 628 46
+        text lua "CBRCRT.GetModalTitle()"
+        text style "title"
+        text align center center
+    }
+
+    label
+    {
+        area 42 78 616 206
+        text lua "CBRCRT.GetModalBody()"
+        text style "label"
+        text align center center
+    }
+
+    button
+    {
+        name "CBRCRT_CLOSE_BTN"
+        area 234 298 232 44
+        bam GUIOSTCL
+        text lua "uiStrings.CLOSE_BUTTON or 'Close'"
+        text style "button"
+        action "CBRCRT.CloseModal()"
+    }
+}

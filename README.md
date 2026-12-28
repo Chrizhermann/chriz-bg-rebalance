@@ -1,7 +1,7 @@
 # BG Rebalance (`chriz-bg-rebalance`)
 
 Gameplay balance adjustments, spell and item fixes, True Time Stop, Round Clock, and
-class/kit revisions for **BG2:EE**, **EET**, **BG:EE/SoD**, and **IWD:EE** (**v0.8.20**).
+class/kit revisions for **BG2:EE**, **EET**, **BG:EE/SoD**, and **IWD:EE** (**v0.8.21**).
 Part of **[Chriz Easy BG](https://bg.chrizfader.org/collection)**.
 
 **[Rules & Balance](https://bg.chrizfader.org/rules)** · **[Chriz Easy BG](https://bg.chrizfader.org/collection)** · **[Latest Release](https://github.com/Chrizhermann/chriz-bg-rebalance/releases/latest)**
@@ -32,7 +32,8 @@ Part of **[Chriz Easy BG](https://bg.chrizfader.org/collection)**.
     Fire/Frost Shield, Salamander aura, and Elemental/Salamander form blocks and disperses
     Summon Insects, Insect Plague, Creeping Doom, and Black Dragon Insect Plague.
   - **Potion & Heroism uniqueness (`330`–`332`):** Caps temporary potion types to one
-    active dose at a time (`331` exempts Potions of Genius) and keeps Heroism, Greater
+    active dose at a time (`331` exempts Potions of Genius; live-toggleable per run
+    under EEex + `370`, static without EEex) and keeps Heroism, Greater
     Heroism, and Potion of Heroism mutually exclusive.
   - **90% physical resistance cap (`310`, EEex):** Party physical resistance above 80%
     counts at half strength up to 90% (short 100% immunity spells stay at 100%).
@@ -42,7 +43,7 @@ Part of **[Chriz Easy BG](https://bg.chrizfader.org/collection)**.
     to 10–40 points for 5 rounds (`210`), and changes Spellstrike to 15% spell failure for 2 rounds (`211`).
   - **Chris Revisions (`340`) & Emotions (`301`):** Aid grants HP only, Luck 90s, Bless 30s + 1 rd/level
     (open to druids), Chaotic Commands open to druids, Prayer/Recitation non-stacking;
-    Emotion Courage/Hope mutually exclusive (`301`).
+    Emotion Courage/Hope mutually exclusive (`301`; live-toggleable per run under EEex + `370`, static without EEex).
   - **Bracers of Blinding Strike (`220`) & EET arrows (`130`):** Self-only SR Improved Haste
     on bracers; BG2-strength elemental arrows in EET.
 - **SCS refinements & Apex Dragons (`100`–`121`):**
@@ -111,18 +112,18 @@ Install either standalone package *or* the matching component in the full instal
 | 227 | SR adjustments | Protection from Undead (`SCRL09`) 3-stage HD rebalance (`<=6` ignored, `7–10` weakened, `11+` minor ward) & scarcity |
 | 228 | SR adjustments | Slayer & Ascension Ravager rebalance: 60% MR (`FINSLAY4`), raw-HP burn curve, `op321`/`FINB*` fixes, Essence Burnout |
 | 229 | SR adjustments | Grenade potions (`POTN13`/`26`/`27`) & instant blast rings/necklaces (`RING20`/`AMUL01`/`RING33`): speed 2–3, save-for-half, finite charges/scarcity |
-| 301 | Cross-cutting | Emotion, Courage / Emotion, Hope — mutually exclusive beneficial emotions |
+| 301 | Cross-cutting | Emotion, Courage / Emotion, Hope — mutually exclusive beneficial emotions (live-toggleable under EEex + `370`; static without EEex) |
 | 302 | Cross-cutting | Flail of the Ages: save vs. breath against Slow; +5 allows Haste |
 | 303 | Cross-cutting | Fire Shield, Salamander & Elemental Transformation immunity to insect swarms |
 | 304 | Cross-cutting | Fix AoE & Scorcher ranged on-hit rider broadcast (`AROW06`, Frag/Scorcher/Flasher bolts, Fire Bullets, Searing Orb, Kuo-toan Bolt) |
 | 310 | Cross-cutting | EEex party physical resistance: half above 80%, 90% max (short immunities stay 100%) |
 | 320 | Cross-cutting | Combat clouds: 75% damage resistance instead of invulnerability |
-| 330 / 331 | Cross-cutting | Potion uniqueness: one active dose per type (`331` exempts Potions of Genius) |
+| 330 / 331 | Cross-cutting | Potion uniqueness: one active dose per type (`331` exempts Potions of Genius; live-toggleable under EEex + `370`, static without EEex) |
 | 332 | Cross-cutting | Heroism family: Heroism, Greater Heroism, and Potion of Heroism do not combine |
 | 340 | Cross-cutting | Chris Revisions: Aid, Luck, Bless, Chaotic Commands, Prayer & Recitation |
 | 360 | Cross-cutting | EEex True Time Stop – fair Haste & Slow (2.7.3.0; standalone ZIP available) |
 | 361 | Cross-cutting | EEex Round Clock: credit world-time jumps toward personal cooldowns (standalone ZIP available) |
-| 370 | Cross-cutting | EEex Challenge Mode runtime: live-toggleable EEex tab, trap/Skull Trap/Wish/Time Stop/combat-reform/Balthazar persuasion enforcement & purity tracking |
+| 370 | Cross-cutting | EEex Challenge Mode runtime (v0.8.21): live-toggleable 11+6+4 EEex tab, New Game Run Modes (*Chriz Challenge* Gold / *Adventurer's Run* Silver / *Custom Run*, Uncharted vs Classic), Honestman Ironman backups/journal, Run Certificates (`HTML` + `JSON`), Bug Emergency Console counter, trap/Skull Trap/Wish/Time Stop/combat-reform/Balthazar enforcement |
 | 371 | Cross-cutting | Challenge Mode arrow rebalance & scarcity: tactical 3d6 Arrows of Detonation (`AROW06`) and scarce, earned Arrows of Dispelling (`AROW07`) |
 | 400–409 | Class & kit | Cleric of Tempus: weapon training (`400`), Holy Power (`401`–`403`), Chaos of Battle (`404`), Divination toll (`405`), specialization APR (`406`/`407`/`409`), descriptions (`408`) |
 | 410 | Class & kit | Druids: axes & short bows; fighter/druids also long bows |

@@ -156,6 +156,30 @@ This spell inspires allies in the area with supernatural hope. For the duration,
 A creature can be affected by only one of Emotion, Courage and Emotion, Hope at a time. Applying either spell removes the other.~
 @3015 = ~Courage~
 @3016 = ~Hope~
+@3017 = ~Emotion, Courage
+%cbr_em_desc_school_line%
+Level: %cbr_em_desc_level%
+Range: %cbr_em_desc_range% ft.
+Duration: 300 seconds (50 rounds)
+Casting Time: %cbr_em_desc_casting_time%
+Area of Effect: 7-foot radius
+Saving Throw: None
+
+This spell fills allies in the area with steadfast courage. For the duration, affected creatures gain +1 to THAC0, +3 to damage, and +5 Hit Points. It also ends fear and morale failure, including effects caused by Emotion, Fear, Horror, and Innate Horror.
+
+While Challenge Mode's Emotion exclusivity rule is active, a creature can be affected by only one of Emotion, Courage and Emotion, Hope at a time, and applying either spell removes the other (disabling that rule allows both buffs to stack).~
+@3018 = ~Emotion, Hope
+%cbr_em_desc_school_line%
+Level: %cbr_em_desc_level%
+Range: %cbr_em_desc_range% ft.
+Duration: 300 seconds (50 rounds)
+Casting Time: %cbr_em_desc_casting_time%
+Area of Effect: 7-foot radius
+Saving Throw: None
+
+This spell inspires allies in the area with supernatural hope. For the duration, affected creatures gain +2 morale, +2 to THAC0, +2 to damage, and +2 to all saving throws. It also ends effects caused by Emotion, Hopelessness and Symbol, Hopelessness.
+
+While Challenge Mode's Emotion exclusivity rule is active, a creature can be affected by only one of Emotion, Courage and Emotion, Hope at a time, and applying either spell removes the other (disabling that rule allows both buffs to stack).~
 // Component 301 - BG2:EE spell-school names (SPL header 0x25 values 1-8),
 // shown in parentheses on the generated description's school line.
 @3031 = ~Abjuration~
@@ -328,13 +352,14 @@ Allies receive the tide as a bonus while enemies suffer an equal penalty for 5 r
 @9317 = ~Party physical resistance requires SPLSTATE.IDS to reserve its rebuild marker.~
 @9318 = ~Party physical resistance installed: 90% becomes 85%; 100% becomes 90%. Short immunity spells such as Divine Protection still grant 100% while they last. Enemies, summons and non-physical resistances are unchanged. Launch through InfinityLoader.~
 @330 = ~All temporary potion types~
-@331 = ~All temporary potion types except Potions of Genius~
+@331 = ~All temporary potion types; Potions of Genius follow Challenge Mode under EEex (otherwise keep normal stacking)~
 @1330 = ~Potion uniqueness: one dose of each temporary potion type at a time~
 @332 = ~Heroism family: Heroism, Greater Heroism and the Potion of Heroism do not combine~
 @9330 = ~Potion uniqueness and the Heroism family support BG2:EE / EET only.~
 @9331 = ~Potion uniqueness and the Heroism family need SPLSTATE.IDS and SPLPROT.2DA.~
 @3301 = ~Potion uniqueness:%pu_members%already has its own non-stacking rule; left as it is.~
 @3302 = ~Potion uniqueness:%pu_members%(Potion of Genius) keeps its normal stacking.~
+@3308 = ~Potion uniqueness:%pu_members%(Potion of Genius) uses the live Challenge Mode StrictPotions toggle (refreshes duration without stacking while strict potions are active; stacks normally otherwise).~
 @3303 = ~Potion uniqueness:%pu_members%also has instant, chance-based or delayed effects, so a second dose cannot be blocked cleanly; left as it is.~
 @3304 = ~Potion uniqueness installed: %pu_count_refresh% potion types restart their duration instead of stacking; %pu_count_keep% types with a maximum hit point bonus keep their first dose until it expires.~
 @3305 = ~Heroism family: the Potion of Heroism type (%pu_heroism_members%) also has instant, chance-based or delayed effects; left as it is.~
