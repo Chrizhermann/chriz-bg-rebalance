@@ -53,6 +53,7 @@ CBRRUN._state = CBRRUN._state or {
     selectedTier = 1,
     selectedWorld = 1,
     ironman = 0,
+    reopenMainOnCustomBack = false,
     customDraft = nil,
     spVentureFn = nil,
     mpVentureFn = nil,
@@ -848,8 +849,8 @@ function CBRRUN.GetGoldDescText()
     local baseCnt, brutalCnt = _applicableRuleCounts()
     local total = baseCnt + brutalCnt
     return _isGerman()
-        and string.format("Insane ohne Doppel-Schaden · Ausgewürfelte TP\nAlle %d geltenden Challenge-Regeln aktiv", total)
-        or string.format("Insane (no Double Damage) · Rolled HP\nAll %d applicable Challenge rules active", total)
+        and string.format("Insane ohne Doppel-Schaden | Ausgewürfelte TP\nAlle %d geltenden Challenge-Regeln aktiv", total)
+        or string.format("Insane (no Double Damage) | Rolled HP\nAll %d applicable Challenge rules active", total)
 end
 
 function CBRRUN.GetSilverDescText()
@@ -858,12 +859,12 @@ function CBRRUN.GetSilverDescText()
     local static330 = (type(cap) == "table" and cap.hasStaticStrictPotions330 == true and cap.hasStrictPotionsHook ~= true)
     if static330 then
         return _isGerman()
-            and string.format("Core Rules · Ausgewürfelte TP\nStatische Komp. 330 aktiv (Silver nicht verfügbar)")
-            or string.format("Core Rules · Rolled HP\nStatic Comp. 330 active (Silver unavailable)")
+            and string.format("Core Rules | Ausgewürfelte TP\nStatische Komp. 330 aktiv (Silver nicht verfügbar)")
+            or string.format("Core Rules | Rolled HP\nStatic Comp. 330 active (Silver unavailable)")
     end
     return _isGerman()
-        and string.format("Core Rules · Ausgewürfelte TP\n%d Basisregeln an · %d harte Regeln aus", baseCnt, brutalCnt)
-        or string.format("Core Rules · Rolled HP\n%d baseline rules ON · %d brutal rules OFF", baseCnt, brutalCnt)
+        and string.format("Core Rules | Ausgewürfelte TP\n%d Basisregeln an | %d harte Regeln aus", baseCnt, brutalCnt)
+        or string.format("Core Rules | Rolled HP\n%d baseline rules ON | %d brutal rules OFF", baseCnt, brutalCnt)
 end
 
 function CBRRUN.GetUnchartedText()
@@ -874,37 +875,63 @@ function CBRRUN.GetClassicText()
     return _isGerman() and "Classic (Fest)" or "Classic (Fixed)"
 end
 
-function CBRRUN.GetIronmanText()
+function CBRRUN.GetIronmanToggleFrame()
     if not CBRRUN.IsIronmanAvailable() then
         CBRRUN._state.ironman = 0
-        return "[ ] " .. (_isGerman()
-            and "Ironman (nicht verfügbar: Backup-Subsystem fehlt)"
-            or "Ironman (unavailable: backup subsystem missing)")
+        return 0
     end
-    local mark = (CBRRUN._state.ironman == 1) and "[X] " or "[ ] "
-    return mark .. (_isGerman()
+    return (CBRRUN._state.ironman == 1) and 2 or 0
+end
+
+function CBRRUN.GetIronmanLabelText()
+    if not CBRRUN.IsIronmanAvailable() then
+        CBRRUN._state.ironman = 0
+        return _isGerman()
+            and "Ironman (nicht verfügbar: Backup-Subsystem fehlt)"
+            or "Ironman (unavailable: backup subsystem missing)"
+    end
+    return _isGerman()
         and "Ironman (1 Autosave + Kapitel-/Intervall-Backups; löscht nie Saves)"
-        or "Ironman (1 active autosave + chapter/interval backups; never deletes saves)")
+        or "Ironman (1 active autosave + chapter/interval backups; never deletes saves)"
+end
+
+function CBRRUN.GetIronmanText()
+    local mark = (CBRRUN.GetIronmanToggleFrame() == 2) and "[X] " or "[ ] "
+    return mark .. CBRRUN.GetIronmanLabelText()
 end
 
 function CBRRUN.GetRandomiserLineText()
     local cir = CBRRUN._state.cirStatus or CBRRUN.InspectCirStatus()
     if cir.configured and cir.isOfficialDefault then
         return _isGerman()
-            and "Randomized World: Chriz Item Randomiser (Offizieller Standard) · Anpassbar im Launcher"
-            or "Randomized World: Chriz Item Randomiser (Official Default) · Change in Launcher"
+            and "Randomized World: Chriz Item Randomiser (Offizieller Standard) | Anpassbar im Launcher"
+            or "Randomized World: Chriz Item Randomiser (Official Default) | Change in Launcher"
     elseif cir.configured then
         return _isGerman()
-            and "Randomized World: Eigene CIR-Konfiguration (startet als Custom Run) · Anpassbar im Launcher"
-            or "Randomized World: Custom CIR config (starts as Custom Run) · Change in Launcher"
+            and "Randomized World: Eigene CIR-Konfiguration (startet als Custom Run) | Anpassbar im Launcher"
+            or "Randomized World: Custom CIR config (starts as Custom Run) | Change in Launcher"
     end
     return _isGerman()
-        and "Randomized World: Item Randomiser nicht konfiguriert · Im Launcher einrichten"
-        or "Randomized World: Item Randomiser not configured · Configure in Launcher"
+        and "Randomized World: Item Randomiser nicht konfiguriert | Im Launcher einrichten"
+        or "Randomized World: Item Randomiser not configured | Configure in Launcher"
 end
 
 function CBRRUN.GetCustomLinkText()
-    return _isGerman() and "Custom Run anpassen..." or "Custom Run options..."
+    return _isGerman() and "Custom Run..." or "Custom Run..."
+end
+
+function CBRRUN.GetCustomTitleText()
+    return "Custom Run"
+end
+
+function CBRRUN.GetCustomStartText()
+    return _isGerman() and "Custom Run starten" or "Start Custom Run"
+end
+
+function CBRRUN.GetCustomHintText()
+    return _isGerman()
+        and "Einzelne Challenge-Regeln können jederzeit unter Optionen -> Challenge Mode angepasst werden."
+        or "Individual rule toggles remain adjustable in Options -> Challenge Mode."
 end
 
 function CBRRUN.GetCustomSummaryText()
@@ -923,16 +950,32 @@ function CBRRUN.GetCustomSummaryText()
         onCnt, cir, dd)
 end
 
-function CBRRUN.GetDoubleDamageText()
+function CBRRUN.GetDoubleDamageToggleFrame()
     local draft = _ensureDraft()
-    local mark = (draft.doubleDamage == 1) and "[X] " or "[ ] "
-    return mark .. (_isGerman() and "Double Damage (Certifiably Insane Badge)" or "Double Damage (Certifiably Insane badge)")
+    return (draft.doubleDamage == 1) and 2 or 0
+end
+
+function CBRRUN.GetDoubleDamageLabelText()
+    return _isGerman() and "Double Damage (Certifiably Insane Badge)" or "Double Damage (Certifiably Insane badge)"
+end
+
+function CBRRUN.GetDoubleDamageText()
+    local mark = (CBRRUN.GetDoubleDamageToggleFrame() == 2) and "[X] " or "[ ] "
+    return mark .. CBRRUN.GetDoubleDamageLabelText()
+end
+
+function CBRRUN.GetCustomCirToggleFrame()
+    local draft = _ensureDraft()
+    return draft.randomisers.itemRandomiser and 2 or 0
+end
+
+function CBRRUN.GetCustomCirLabelText()
+    return "Chriz Item Randomiser (Randomized World)"
 end
 
 function CBRRUN.GetCustomCirText()
-    local draft = _ensureDraft()
-    local mark = draft.randomisers.itemRandomiser and "[X] " or "[ ] "
-    return mark .. "Chriz Item Randomiser (Randomized World)"
+    local mark = (CBRRUN.GetCustomCirToggleFrame() == 2) and "[X] " or "[ ] "
+    return mark .. CBRRUN.GetCustomCirLabelText()
 end
 
 function CBRRUN._ensureMenuLoaded()
@@ -949,6 +992,7 @@ end
 
 function CBRRUN.OpenMainMenu()
     CBRRUN._state.customDraft = nil
+    CBRRUN._state.reopenMainOnCustomBack = false
     if not CBRRUN.IsIronmanAvailable() then CBRRUN._state.ironman = 0 end
     CBRRUN.InspectCirStatus()
     if not CBRRUN._ensureMenuLoaded() then return false end
@@ -969,17 +1013,43 @@ end
 function CBRRUN.OpenCustomMenu()
     CBRRUN._state.customDraft = _defaultCustomDraft()
     if not CBRRUN._ensureMenuLoaded() then return false end
+    local hadMain = false
+    if type(_G.Infinity_IsMenuOnStack) == "function" then
+        local okS, onStack = pcall(_G.Infinity_IsMenuOnStack, "CBRRUN_MENU")
+        hadMain = okS and (onStack ~= nil and onStack ~= false and onStack ~= 0)
+    end
+    if hadMain then
+        CBRRUN._state.reopenMainOnCustomBack = true
+        CBRRUN.CloseMainMenu()
+    else
+        CBRRUN._state.reopenMainOnCustomBack = false
+    end
     if type(_G.Infinity_PushMenu) == "function" then
         local ok, res = pcall(_G.Infinity_PushMenu, "CBRRUN_CUSTOM_MENU")
         if ok and res ~= false then return true end
         CBRRUN._state.menusLoaded = false
+        if hadMain then
+            CBRRUN._state.reopenMainOnCustomBack = false
+            pcall(_G.Infinity_PushMenu, "CBRRUN_MENU")
+        end
+    elseif hadMain then
+        CBRRUN._state.reopenMainOnCustomBack = false
     end
     return false
 end
 
 function CBRRUN.CloseCustomMenu()
+    CBRRUN._state.reopenMainOnCustomBack = false
     if type(_G.Infinity_PopMenu) == "function" then
         pcall(_G.Infinity_PopMenu, "CBRRUN_CUSTOM_MENU")
+    end
+end
+
+function CBRRUN.BackFromCustomMenu()
+    local reopen = CBRRUN._state.reopenMainOnCustomBack == true
+    CBRRUN.CloseCustomMenu()
+    if reopen and type(_G.Infinity_PushMenu) == "function" then
+        pcall(_G.Infinity_PushMenu, "CBRRUN_MENU")
     end
 end
 

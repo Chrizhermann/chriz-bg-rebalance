@@ -739,15 +739,16 @@ end
 function CBRCRT.GetModalBody()
     local d = CBRCRT._state.lastCert
     if not d then return "" end
+    local badges = type(d.badges) == "table" and d.badges or {}
     local lines = {
-        d.hero .. " (" .. d.tierName .. ")",
-        "World: " .. d.worldLabel,
+        tostring(d.hero or "Charname") .. " (" .. tostring(d.tierName or "Run") .. ")",
+        "World: " .. tostring(d.worldLabel or "Standard"),
     }
-    if d.seed then lines[#lines + 1] = "Seed: " .. d.seed end
-    if #d.badges > 0 then lines[#lines + 1] = "Badges: " .. table.concat(d.badges, ", ") end
+    if d.seed then lines[#lines + 1] = "Seed: " .. tostring(d.seed) end
+    if #badges > 0 then lines[#lines + 1] = "Badges: " .. table.concat(badges, ", ") end
     lines[#lines + 1] = string.format("Deaths: %d  |  Emergency Backups: %d  |  Console Interventions: %d",
-        d.deaths, d.emergencyReloads, d.consoleInterventions)
-    if d.htmlPath then lines[#lines + 1] = "Saved: " .. d.htmlPath end
+        tonumber(d.deaths) or 0, tonumber(d.emergencyReloads) or 0, tonumber(d.consoleInterventions) or 0)
+    if d.htmlPath then lines[#lines + 1] = "Saved: " .. tostring(d.htmlPath) end
     return table.concat(lines, "\n")
 end
 
