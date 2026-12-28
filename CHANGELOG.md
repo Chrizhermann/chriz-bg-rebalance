@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.8.21 — 2026-12-28
+
+- **Choose Your Run, Honestman Ironman & Run Certificates (`370`, `CBRCHM.lua`, `CBRIRN.lua`, `CBRRUN.lua`/`CBRRUN.menu`, `CBRCRT.lua`/`CBRCRT.menu`):**
+  - Expands Challenge Mode to 17 official rules (11 baseline + 6 brutal) plus 4 non-downgrading optional rules (`BlockWands`, `TimeStopNoHostile`, `DungeonPursuit` default ON, `BugEmergencyConsole`) and a manual snapshot certificate export button under *EEex Options -> Challenge Mode*.
+  - Adds per-save `CEBG_RunProfile` marshalling on `Player1` (plus legacy save migration), positive EN/DE *Switch to Custom Run?* confirmation modal, mid-run `Infinity_ChangeOption` guard (Difficulty/Story Mode/Max HP) with 30-tick drift check, combat cheat hotkey muting (`Ctrl+Y/R/T/Q/K/1..7`), and non-downgrading `BugEmergencyConsole` (`Ctrl+Space`/`Ctrl+J`/`Infinity_LuaConsoleInput` intervention counter).
+  - Adds local Ironman backup and `<runId>.json` journal tracking (`CBRIRN.lua`): single active autosave slot with chapter-start and rolling 15-min/area backups, read-error quarantine, and rollback-safe swap/commit (best-effort within Infinity Engine's local file saves; never deletes player saves, zero penalty for non-combat crashes).
+  - Adds *Choose Your Run* New Game flow (`CBRRUN.lua`) with Gold (*Chriz Challenge*) / Silver (*Adventurer's Run*) Uncharted & Classic cards, Ironman checkbox, modular *Randomized World* status line (explicit CIR default validation checking `original_template_id`, `original_choices`, `original_options`, and `original_fit_sha256`), per-run CIR disarm without altering `next.lua`, and unobtrusive *Custom Run* modal. Purely hooked via `EEex_Menu_Find` + `Get/SetItemFunction` (zero `cir.tp2` scanner conflicts).
+  - Adds self-contained 1200×675 HTML (SVG crest, escaped names, zero external URLs) + JSON Run Certificate generation (`CBRCRT.lua`) for BG1, SoD, SoA, ToB (`AR6200` `StartEndBios` hook), and manual snapshots, plus *Unbroken* and *Certifiably Insane* bonus badges.
+- **Live-switchable Challenge rules (`110`, `301`, `331`):**
+  - **110 (`M_CBRDVG.lua`):** Gates lethal dragon vorpal strikes on `CBRCHM.IsRuleActive("LethalDragonMelee")`.
+  - **301 (`emotion_hope_courage.tpa`):** Under EEex, replaces cross-spell `op321` with `op402 CBREMOEX` and emits `override/M_CBREMO.lua` gated on `EmotionNoStack`.
+  - **331 (`potion_uniqueness.tpa`):** Under EEex (`genius_exempt = 1`), prepends `op402 CBRPGUNQ` on `pu_genius` drink abilities and emits `override/M_CBRPGU.lua` (exempt standalone; enforces `StrictPotions` when `CBRCHM` is installed).
+
 ## v0.8.20 — 2026-12-28
 
 - **Expanded Challenge Mode live menu (`370`, `CBRCHM.lua`):** Expands the *Options -> EEex Options -> Challenge Mode* tab to 15 live switches (adding *Chapter XP Caps & XP Bank*, *Once-per-Spell Scribing XP*, *Store Vigilance & Fence Lock*, *Block Quick Loot in Combat*, and *Party Physical DR Cap*), adds a bilingual EN/DE `CBRCHM_TAINT_CONFIRM` modal confirming before disabling any Core Purity rule on an active pure save, and synchronizes Modpack companion modules (`CZSTL`, `CZCombatQuickLoot`, `CZSpellLearnXP`, `CBMBank`) and `CBRPhysRes` live.

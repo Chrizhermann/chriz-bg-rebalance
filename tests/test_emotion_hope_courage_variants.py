@@ -375,6 +375,54 @@ class EmotionVariantTransformerTests(unittest.TestCase):
         self.assertEqual(4, spell.abilities[0].target)
         self.assertTrue(any(f.opcode == 325 and f.parameter1 == 2 for f in spell.abilities[0].effects))
 
+    def test_empty_effect_table_with_zero_offset_rebuilds(self):
+        # Round 24 P2 #4: 1 ability with 0 effects, 0 casting effects, and effect_offset == 0.
+        def _empty_zero(data: bytes) -> bytes:
+            hdr = bytearray(data[:0x72])
+            ab = bytearray(0x28)
+            ab[0] = 2; ab[2] = 2; ab[0x0C] = 4
+            struct.pack_into("<IHIHH", hdr, 0x64, 0x72, 1, 0, 0, 0)
+            return bytes(hdr + ab)
+
+        holder = tempfile.TemporaryDirectory(prefix="cbr-emotion-zero-")
+        self.addCleanup(holder.cleanup)
+        fixture = Path(holder.name) / "fixture"
+        build_fixture(fixture, FixtureOptions())
+        (fixture / f"{COURAGE}.SPL").write_bytes(_empty_zero((fixture / f"{COURAGE}.SPL").read_bytes()))
+        res = HarnessResult(fixture)
+        self.addCleanup(res.cleanup)
+        self.assertTrue(res.succeeded, res.transcript)
+        sp = read_spl(res.output / f"{COURAGE}.SPL")
+        self.assertEqual(1, len(sp.abilities))
+        self.assertTrue(any(f.opcode == 54 and f.parameter1 == 1 for f in sp.abilities[0].effects))
+
+    def test_eeex_casting_prefix_retires_opposite_emotion_remover(self):
+        # Round 24 P2 #5: casting-prefix op321 targeting Hope is stripped on Courage while unrelated casting effect stays.
+        holder = tempfile.TemporaryDirectory(prefix="cbr-emotion-cast321-")
+        self.addCleanup(holder.cleanup)
+        fixture = Path(holder.name) / "fixture"
+        build_fixture(fixture, FixtureOptions())
+        (fixture / "M___EEEX.LUA").write_bytes(b"-- eeex\n")
+        raw_c = bytearray((fixture / f"{COURAGE}.SPL").read_bytes())
+        ab_off, ab_cnt, fx_off, _cf, cc = struct.unpack_from("<IH IHH", raw_c, 0x64)
+        bad_cast = bytearray(48)
+        struct.pack_into("<HBB", bad_cast, 0, 321, 1, 0)
+        bad_cast[0x0C] = 1
+        bad_cast[0x14 : 0x14 + len(HOPE)] = HOPE.encode("ascii")
+        raw_c[fx_off:fx_off] = bad_cast
+        struct.pack_into("<H", raw_c, 0x70, cc + 1)
+        for ai in range(ab_cnt):
+            f0 = struct.unpack_from("<H", raw_c, ab_off + ai * 0x28 + 0x20)[0]
+            struct.pack_into("<H", raw_c, ab_off + ai * 0x28 + 0x20, f0 + 1)
+        (fixture / f"{COURAGE}.SPL").write_bytes(bytes(raw_c))
+        res = HarnessResult(fixture)
+        self.addCleanup(res.cleanup)
+        self.assertTrue(res.succeeded, res.transcript)
+        sp = read_spl(res.output / f"{COURAGE}.SPL")
+        cast_ops = [(f.opcode, f.resource) for f in sp.casting_effects]
+        self.assertNotIn((321, HOPE), cast_ops)
+        self.assertIn((146, "CRGCAST"), cast_ops)
+
 
 class EmotionSliceLayoutTests(unittest.TestCase):
     """Valid SPL storage layouts whose ability slices share effect records.
@@ -450,6 +498,203 @@ class EmotionSliceLayoutTests(unittest.TestCase):
         for name, payload in tree.items():
             if name not in targeted:
                 self.assertEqual(stock_tree[name], payload, name)
+
+    def test_p2_18_empty_casting_first_ffff_and_257_shared_abilities_stay_in_u16(self) -> None:
+        def _mut_hope(data: bytes) -> bytes:
+            buf = bytearray(data)
+            ao = struct.unpack_from("<I", buf, 0x64)[0]
+            ab_cnt = 257
+            fx_cnt = 255
+            hdr = bytearray(buf[:0x72])
+            struct.pack_into("<IHIHH", hdr, 0x64, 0x72, ab_cnt, 0x72 + ab_cnt * SPL_ABILITY_SIZE, 0xFFFF, 0)
+            ab0 = bytearray(buf[ao : ao + SPL_ABILITY_SIZE])
+            struct.pack_into("<HH", ab0, 0x1E, fx_cnt, 0)
+            abs_all = bytes(ab0) * ab_cnt
+            one_fx = bytearray(48)
+            struct.pack_into("<H", one_fx, 0, 174)
+            fxs = bytes(one_fx) * fx_cnt
+            return bytes(hdr) + abs_all + fxs
+        result, _fixture = self.run_layout({f"{HOPE}.SPL": _mut_hope})
+        self.assertTrue(result.succeeded, result.transcript)
+        rebuilt = read_spl(result.output / f"{HOPE}.SPL")
+        self.assertEqual(257, len(rebuilt.abilities))
+        raw = (result.output / f"{HOPE}.SPL").read_bytes()
+        fo = struct.unpack_from("<I", raw, 0x6A)[0]
+        total_fx = (len(raw) - fo) // 48
+        self.assertLessEqual(total_fx, 0xFFFF)
+        self.assertEqual(rebuilt.abilities[0].effects, rebuilt.abilities[256].effects)
+        self.assertTrue((result.output / f"{COURAGE}.SPL").is_file())
+
+    def test_rereview17_p2_11_and_p2_12_exact_sizes_and_rollback(self) -> None:
+        def _make_spl(abilities: list[tuple[int, int]], fx_bytes: bytes, trailer: bytes = b"") -> bytes:
+            hdr = bytearray(0x72); hdr[:8] = b"SPL V1  "
+            struct.pack_into("<I", hdr, 0x64, 0x72)
+            struct.pack_into("<H", hdr, 0x68, len(abilities))
+            struct.pack_into("<I", hdr, 0x6A, 0x72 + len(abilities) * 0x28)
+            ab_buf = bytearray()
+            for idx, (cnt, first) in enumerate(abilities):
+                ab = bytearray(0x28)
+                ab[0] = 2; ab[2] = 2; ab[0x0C] = 4
+                struct.pack_into("<H", ab, 0x10, idx + 1)
+                struct.pack_into("<HH", ab, 0x1E, cnt, first)
+                ab_buf.extend(ab)
+            return bytes(hdr + ab_buf + fx_bytes + trailer)
+
+        # P2-11a: Overlapping 40,000-record slices of replaceable op19 effects rebuild cleanly and preserve trailer.
+        op19 = SplEffect(opcode=19, target=2, parameter1=1, timing=0, duration=60).to_bytes()
+        trailer_a = b"CBRTRAIL_SUCCESS"
+        big_hope = _make_spl([(40000, 0), (40000, 10000)], op19 * 50000, trailer=trailer_a)
+        res_a, _ = self.run_layout({f"{HOPE}.SPL": lambda _: big_hope})
+        self.assertTrue(res_a.succeeded, res_a.transcript)
+        raw_a = (res_a.output / f"{HOPE}.SPL").read_bytes()
+        self.assertTrue(raw_a.endswith(trailer_a))
+        sp_a = SplFile.from_bytes(raw_a[: -len(trailer_a)])
+        self.assertEqual(2, len(sp_a.abilities))
+        self.assertLess(len(sp_a.all_effects()), 64)
+
+        # P2-11b: 4,096 empty Hope abilities stay independent (not deduplicated) when exact rebuilt count fits.
+        many_hope = _make_spl([(0, 0) for _ in range(4096)], b"")
+        res_b, _ = self.run_layout({f"{HOPE}.SPL": lambda _: many_hope})
+        self.assertTrue(res_b.succeeded, res_b.transcript)
+        raw_b = (res_b.output / f"{HOPE}.SPL").read_bytes()
+        sp_b = SplFile.from_bytes(raw_b)
+        self.assertEqual(4096, len(sp_b.abilities))
+        ao_b = struct.unpack_from("<I", raw_b, 0x64)[0]
+        firsts = [struct.unpack_from("<H", raw_b, ao_b + i * 0x28 + 0x20)[0] for i in range(4096)]
+        self.assertEqual(4096, len(set(firsts)))
+
+        # P2-12: Two distinct 32,765-record presentation slices + trailer restore exact untouched bytes on overflow.
+        op61 = SplEffect(opcode=61, target=2, parameter1=1, timing=0, duration=60).to_bytes()
+        op61_b = SplEffect(opcode=61, target=2, parameter1=2, timing=0, duration=60).to_bytes()
+        trailer_c = b"CBRTRAIL12345678"
+        ovf_hope = _make_spl([(32765, 0), (32765, 32765)], op61 * 32765 + op61_b * 32765, trailer=trailer_c)
+        res_c, _ = self.run_layout({f"{HOPE}.SPL": lambda _: ovf_hope})
+        self.assertTrue(res_c.succeeded, res_c.transcript)
+        self.assertEqual(ovf_hope, (res_c.output / f"{HOPE}.SPL").read_bytes())
+
+        # Round 23 P2 #10: under eeex_live=1, M_CBREMO.lua reports HOOK_ACTIVE=false on overflow and true when both fit.
+        import subprocess
+        from tests.test_emotion_hope_courage import WEIDU as EM_WEIDU
+        for label, want_hope, expect_active in (("ovf", ovf_hope, "0 == 1"), ("ok", None, "1 == 1")):
+            with tempfile.TemporaryDirectory(prefix=f"cbr-em-hook-{label}-") as td:
+                tp = Path(td)
+                fx_dir = tp / "in"
+                build_fixture(fx_dir, FixtureOptions())
+                if want_hope is not None:
+                    (fx_dir / f"{HOPE}.SPL").write_bytes(want_hope)
+                tp2 = tp / "em_hook.tp2"
+                tp2.write_text(
+                    "BACKUP ~backup~\nAUTHOR ~test~\nBEGIN ~em_hook~\n"
+                    f"INCLUDE ~{PRODUCTION_TPA.as_posix()}~\n"
+                    "LAF cbr_apply_emotion_hope_courage\n"
+                    f"  INT_VAR courage_spell_state={COURAGE_STATE} hope_spell_state={HOPE_STATE} eeex_live=1\n"
+                    f"  STR_VAR resource_dir=~{fx_dir.as_posix()}~ courage_resref=~{COURAGE}~ hope_resref=~{HOPE}~\n"
+                    f"          fear_resref=~{FEAR}~ horror_resref=~{HORROR}~ innate_horror_resref=~{INNATE_HORROR}~\n"
+                    f"          hopelessness_resref=~{HOPELESSNESS}~ symbol_resref=~{SYMBOL}~\n"
+                    "END\n",
+                    encoding="utf-8",
+                )
+                proc = subprocess.run(
+                    [str(EM_WEIDU), str(tp2), "--nogame", "--force-install-list", "0", "--no-exit-pause", "--quick-log"],
+                    cwd=tp, capture_output=True, text=True, timeout=60, check=False,
+                )
+                self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)
+                em_lua = (fx_dir / "M_CBREMO.lua").read_text(encoding="utf-8")
+                self.assertIn(f"CBREMO.HOOK_ACTIVE = ({expect_active})", em_lua, label)
+
+        # P3-3: Two identical 32,768-effect rebuilt slices (= exactly 65,536 total) stay independent.
+        op61_cnt = 32768 - 9  # Provider Hope adds 9 fixed records (2 + 2 cleanse + 4 stats + 1 state; portrait_icon = -1)
+        exact_hope = _make_spl([(op61_cnt, 0), (op61_cnt, 0)], op61 * op61_cnt)
+        res_d, _ = self.run_layout({f"{HOPE}.SPL": lambda _: exact_hope})
+        self.assertTrue(res_d.succeeded, res_d.transcript)
+        raw_d = (res_d.output / f"{HOPE}.SPL").read_bytes()
+        ao_d, _, fo_d = struct.unpack_from("<IHI", raw_d, 0x64)
+        c0, f0 = struct.unpack_from("<HH", raw_d, ao_d + 0x1E)
+        c1, f1 = struct.unpack_from("<HH", raw_d, ao_d + 0x28 + 0x1E)
+        self.assertEqual(32768, c0)
+        self.assertEqual(32768, c1)
+        self.assertEqual((0, 32768), (f0, f1))
+        self.assertEqual(len(raw_d), fo_d + 65536 * 48)
+
+        # Round 20 P2 #9: 65,527 casting effects + two empty abilities with different unused first indices share one 9-effect slice (= 65,536).
+        hdr_e = bytearray(0x72); hdr_e[:8] = b"SPL V1  "
+        struct.pack_into("<I", hdr_e, 0x64, 0x72)
+        struct.pack_into("<H", hdr_e, 0x68, 2)
+        struct.pack_into("<I", hdr_e, 0x6A, 0x72 + 2 * 0x28)
+        struct.pack_into("<HH", hdr_e, 0x6E, 0, 65527)
+        ab_e = bytearray()
+        for idx, unused_first in enumerate((10, 20)):
+            ab = bytearray(0x28)
+            ab[0] = 2; ab[2] = 2; ab[0x0C] = 4
+            struct.pack_into("<H", ab, 0x10, idx + 1)
+            struct.pack_into("<HH", ab, 0x1E, 0, unused_first)
+            ab_e.extend(ab)
+        empty_hope = bytes(hdr_e + ab_e + op61 * 65527)
+        res_e, _ = self.run_layout({f"{HOPE}.SPL": lambda _: empty_hope})
+        self.assertTrue(res_e.succeeded, res_e.transcript)
+        raw_e = (res_e.output / f"{HOPE}.SPL").read_bytes()
+        ao_e, _, fo_e = struct.unpack_from("<IHI", raw_e, 0x64)
+        ec0, ef0 = struct.unpack_from("<HH", raw_e, ao_e + 0x1E)
+        ec1, ef1 = struct.unpack_from("<HH", raw_e, ao_e + 0x28 + 0x1E)
+        self.assertEqual((9, 9), (ec0, ec1))
+        self.assertEqual((65527, 65527), (ef0, ef1))
+        self.assertEqual(len(raw_e), fo_e + 65536 * 48)
+
+        # Round 21 P2 #9: 65,527 casting effects + two abilities with replaceable op19 at different indices share one 9-effect slice (= 65,536).
+        hdr_f = bytearray(0x72); hdr_f[:8] = b"SPL V1  "
+        struct.pack_into("<I", hdr_f, 0x64, 0x72)
+        struct.pack_into("<H", hdr_f, 0x68, 2)
+        struct.pack_into("<I", hdr_f, 0x6A, 0x72 + 2 * 0x28)
+        struct.pack_into("<HH", hdr_f, 0x6E, 0, 65527)
+        ab_f = bytearray()
+        for idx, src_first in enumerate((65527, 65528)):
+            ab = bytearray(0x28)
+            ab[0] = 2; ab[2] = 2; ab[0x0C] = 4
+            struct.pack_into("<H", ab, 0x10, idx + 1)
+            struct.pack_into("<HH", ab, 0x1E, 1, src_first)
+            ab_f.extend(ab)
+        trailer_f = b"CBRTRAIL_R21P29"
+        rep_hope = bytes(hdr_f + ab_f + op61 * 65527 + op19 * 2 + trailer_f)
+        res_f, _ = self.run_layout({f"{HOPE}.SPL": lambda _: rep_hope})
+        self.assertTrue(res_f.succeeded, res_f.transcript)
+        raw_f = (res_f.output / f"{HOPE}.SPL").read_bytes()
+        self.assertTrue(raw_f.endswith(trailer_f))
+        ao_f, _, fo_f = struct.unpack_from("<IHI", raw_f, 0x64)
+        fc0, ff0 = struct.unpack_from("<HH", raw_f, ao_f + 0x1E)
+        fc1, ff1 = struct.unpack_from("<HH", raw_f, ao_f + 0x28 + 0x1E)
+        self.assertEqual((9, 9), (fc0, fc1))
+        self.assertEqual((65527, 65527), (ff0, ff1))
+        self.assertEqual(len(raw_f) - len(trailer_f), fo_f + 65536 * 48)
+
+        # Adverse P2 #9: FEAR.SPL with 65,533 casting effects + two abilities at different indices/counts
+        # (ability 0: op24 + owned op321 COURAGE at 65533; ability 1: op24 at 65535).
+        # Independent rebuild would need 65,537 (> 65,536); sharing one 2-effect slice fits in 65,535 and preserves trailer.
+        op24 = SplEffect(opcode=24, target=2, parameter1=1, timing=0, duration=60).to_bytes()
+        op321_c = SplEffect(opcode=321, target=2, timing=1, resource=COURAGE).to_bytes()
+        hdr_g = bytearray(0x72); hdr_g[:8] = b"SPL V1  "
+        struct.pack_into("<I", hdr_g, 0x64, 0x72)
+        struct.pack_into("<H", hdr_g, 0x68, 2)
+        struct.pack_into("<I", hdr_g, 0x6A, 0x72 + 2 * 0x28)
+        struct.pack_into("<HH", hdr_g, 0x6E, 0, 65533)
+        ab_g = bytearray()
+        for idx, (src_cnt, src_first) in enumerate(((2, 65533), (1, 65535))):
+            ab = bytearray(0x28)
+            ab[0] = 2; ab[2] = 2; ab[0x0C] = 4
+            struct.pack_into("<H", ab, 0x10, idx + 1)
+            struct.pack_into("<HH", ab, 0x1E, src_cnt, src_first)
+            ab_g.extend(ab)
+        trailer_g = b"CBRTRAIL_ADV_R21"
+        adv_fear = bytes(hdr_g + ab_g + op61 * 65533 + op24 + op321_c + op24 + trailer_g)
+        res_g, _ = self.run_layout({f"{FEAR}.SPL": lambda _: adv_fear})
+        self.assertTrue(res_g.succeeded, res_g.transcript)
+        raw_g = (res_g.output / f"{FEAR}.SPL").read_bytes()
+        self.assertTrue(raw_g.endswith(trailer_g))
+        ao_g, _, fo_g = struct.unpack_from("<IHI", raw_g, 0x64)
+        gc0, gf0 = struct.unpack_from("<HH", raw_g, ao_g + 0x1E)
+        gc1, gf1 = struct.unpack_from("<HH", raw_g, ao_g + 0x28 + 0x1E)
+        self.assertEqual((2, 2), (gc0, gc1))
+        self.assertEqual((65533, 65533), (gf0, gf1))
+        self.assertEqual(len(raw_g) - len(trailer_g), fo_g + 65535 * 48)
 
     def test_stock_layout_is_its_own_materialized_form(self) -> None:
         # Control for the oracle below: the stock fixture is already disjoint.

@@ -52,12 +52,10 @@ DEFINE_PATCH_FUNCTION cbr_em_append_raw_effect
   RET
     appended_offset
 BEGIN
+  READ_ASCII source_offset cbr_em_raw_fx (0x30)
   SET appended_offset = BUFFER_LENGTH
   INSERT_BYTES appended_offset 0x30
-  FOR (cbr_em_raw_byte = 0; cbr_em_raw_byte < 0x30; ++cbr_em_raw_byte) BEGIN
-    READ_BYTE (source_offset + cbr_em_raw_byte) cbr_em_raw_value
-    WRITE_BYTE (appended_offset + cbr_em_raw_byte) cbr_em_raw_value
-  END
+  WRITE_ASCIIE appended_offset ~%cbr_em_raw_fx%~ (0x30)
 END
 
 // Read only the format bounds needed by the writer. Shared slices, padding,
@@ -73,14 +71,17 @@ BEGIN
     READ_LONG 0x64 ability_offset READ_SHORT 0x68 ability_count READ_LONG 0x6a effect_offset
     READ_SHORT 0x6e global_first READ_SHORT 0x70 global_count
     SET readable = ability_offset >= 0x72 AND ability_offset + ability_count * ability_size <= BUFFER_LENGTH
-      AND effect_offset >= 0x72 AND effect_offset <= BUFFER_LENGTH
-    SET effect_count = global_first + global_count
+      AND effect_offset >= 0 AND effect_offset <= BUFFER_LENGTH
+    SET effect_count = (global_count > 0 ? (global_first + global_count) : 0)
     FOR (em_a = 0; readable AND em_a < ability_count; ++em_a) BEGIN
       READ_SHORT (ability_offset + em_a * ability_size + 0x1e) em_count
       READ_SHORT (ability_offset + em_a * ability_size + 0x20) em_first
-      SET effect_count = (effect_count > em_first + em_count ? effect_count : em_first + em_count)
+      PATCH_IF em_count > 0 BEGIN
+        SET em_end = em_first + em_count
+        SET effect_count = (effect_count > em_end ? effect_count : em_end)
+      END
     END
-    SET readable = readable AND effect_offset + effect_count * 48 <= BUFFER_LENGTH
+    SET readable = readable AND (effect_count = 0 OR (effect_offset >= 0x72 AND effect_offset + effect_count * 48 <= BUFFER_LENGTH))
   END
   PATCH_IF NOT readable BEGIN
     SET ability_count = 0 SET effect_count = 0 SET global_count = 0
@@ -119,40 +120,112 @@ BEGIN
   LPF cbr_em_validate_spl
     RET ability_offset ability_count effect_offset effect_count casting_first casting_count readable END
   PATCH_IF readable BEGIN
-    READ_ASCII (effect_offset + casting_first * 48) em_cast (casting_count * 48)
+    PATCH_IF (NOT VARIABLE_IS_SET em_prep_seq) BEGIN SET em_prep_seq = 0 END
+    SET em_prep_seq += 1
+    SET em_prep_end = 0x72
+    PATCH_IF ability_count > 0 AND (ability_offset + ability_count * 40) > em_prep_end BEGIN
+      SET em_prep_end = ability_offset + ability_count * 40
+    END
+    PATCH_IF effect_count > 0 AND (effect_offset + effect_count * 48) > em_prep_end BEGIN
+      SET em_prep_end = effect_offset + effect_count * 48
+    END
+    SPRINT em_prep_tail ~~
+    PATCH_IF em_prep_end < BUFFER_LENGTH BEGIN
+      READ_ASCII em_prep_end em_prep_tail (BUFFER_LENGTH - em_prep_end)
+    END
+    SET em_prep_tail_len = BUFFER_LENGTH - em_prep_end
+    SPRINT em_cast ~~
+    PATCH_IF casting_count > 0 BEGIN
+      READ_ASCII (effect_offset + casting_first * 48) em_cast (casting_count * 48)
+    END
+    SET em_prep_exp = casting_count
+    SET em_prep_raw_fits = (casting_count <= 0x10000) ? 1 : 0
     FOR (em_a = 0; em_a < ability_count; ++em_a) BEGIN
-      READ_ASCII (ability_offset + em_a * 40) $em_header(~%em_a%~) (40)
+      READ_SHORT (ability_offset + em_a * 40 + 0x1e) em_count
+      PATCH_IF em_count > 0 AND (em_prep_exp > 0xffff OR em_count > 0xffff OR (em_prep_exp + em_count) > 0x10000) BEGIN
+        SET em_prep_raw_fits = 0
+      END
+      SET em_prep_exp += em_count
+    END
+    SET em_prep_dedup = (em_prep_raw_fits = 0) ? 1 : 0
+    CLEAR_ARRAY em_prep_cache_first
+    CLEAR_ARRAY em_prep_cache_cnt
+    SET em_prep_total = casting_count
+    SET em_prep_fits = (casting_count <= 0x10000) ? 1 : 0
+    FOR (em_a = 0; em_a < ability_count; ++em_a) BEGIN
+      READ_ASCII (ability_offset + em_a * 40) $em_header(~%em_prep_seq%_%em_a%~) (40)
       READ_SHORT (ability_offset + em_a * 40 + 0x1e) em_count
       READ_SHORT (ability_offset + em_a * 40 + 0x20) em_first
-      READ_ASCII (effect_offset + em_first * 48) $em_effects(~%em_a%~) (em_count * 48)
-    END
-    PATCH_IF ability_count = 0 BEGIN
-      SET ability_count = 1
-      INNER_PATCH_SAVE $em_header(~0~) ~~ BEGIN
-        INSERT_BYTES 0 40 WRITE_BYTE 0 2 WRITE_BYTE 2 2 WRITE_BYTE 0xc 4
-        WRITE_SHORT 0xe 50 WRITE_SHORT 0x10 1 WRITE_SHORT 0x12 4
-        WRITE_SHORT 0x1c 1 WRITE_SHORT 0x22 1 WRITE_SHORT 0x24 1 WRITE_SHORT 0x26 1
+      PATCH_IF em_count = 0 BEGIN
+        SPRINT em_key ~%em_prep_seq%_EMPTY~
+      END ELSE BEGIN
+        SPRINT em_key ~%em_prep_seq%_%em_first%_%em_count%~
       END
-      SPRINT $em_effects(~0~) ~~
+      PATCH_IF em_count = 0 BEGIN
+        SET $em_prep_ab_first(~%em_prep_seq%_%em_a%~) = (em_prep_total > 0xffff) ? 0 : em_prep_total
+        SET $em_prep_ab_cnt(~%em_prep_seq%_%em_a%~) = 0
+        SPRINT $em_prep_slice(~%em_prep_seq%_%em_a%~) ~~
+      END ELSE PATCH_IF em_prep_dedup AND VARIABLE_IS_SET $em_prep_cache_first(~%em_key%~) BEGIN
+        SET $em_prep_ab_first(~%em_prep_seq%_%em_a%~) = $em_prep_cache_first(~%em_key%~)
+        SET $em_prep_ab_cnt(~%em_prep_seq%_%em_a%~) = $em_prep_cache_cnt(~%em_key%~)
+      END ELSE BEGIN
+        SPRINT em_slice ~~
+        READ_ASCII (effect_offset + em_first * 48) em_slice (em_count * 48)
+        PATCH_IF em_prep_total > 0xffff OR em_count > 0xffff OR (em_prep_total + em_count) > 0x10000 BEGIN
+          SET em_prep_fits = 0
+        END
+        PATCH_IF em_prep_dedup BEGIN
+          SET $em_prep_cache_first(~%em_key%~) = em_prep_total
+          SET $em_prep_cache_cnt(~%em_key%~) = em_count
+        END
+        SET $em_prep_ab_first(~%em_prep_seq%_%em_a%~) = em_prep_total
+        SET $em_prep_ab_cnt(~%em_prep_seq%_%em_a%~) = em_count
+        SPRINT $em_prep_slice(~%em_prep_seq%_%em_a%~) ~%em_slice%~
+        SET em_prep_total += em_count
+      END
     END
-    DELETE_BYTES 0x72 (BUFFER_LENGTH - 0x72)
-    WRITE_ASCII 0 ~SPL V1  ~
-    INSERT_BYTES 0x72 (ability_count * 40)
-    WRITE_LONG 0x64 0x72 WRITE_SHORT 0x68 ability_count
-    SET effect_offset = BUFFER_LENGTH WRITE_LONG 0x6a effect_offset WRITE_SHORT 0x6e 0
-    INSERT_BYTES effect_offset (casting_count * 48)
-    WRITE_ASCIIE effect_offset ~%em_cast%~ (casting_count * 48)
-    SET em_total = casting_count
-    FOR (em_a = 0; em_a < ability_count; ++em_a) BEGIN
-      SPRINT em_raw $em_header(~%em_a%~)
-      WRITE_ASCIIE (0x72 + em_a * 40) ~%em_raw%~ (40)
-      SPRINT em_raw $em_effects(~%em_a%~)
-      INNER_PATCH ~%em_raw%~ BEGIN SET em_length = BUFFER_LENGTH END
-      SET em_dest = BUFFER_LENGTH INSERT_BYTES em_dest em_length
-      WRITE_ASCIIE em_dest ~%em_raw%~ (em_length)
-      WRITE_SHORT (0x72 + em_a * 40 + 0x20) em_total
-      WRITE_SHORT (0x72 + em_a * 40 + 0x1e) (em_length / 48)
-      SET em_total += em_length / 48
+    PATCH_IF NOT em_prep_fits BEGIN
+      SET readable = 0
+      PATCH_PRINT ~CBR Emotion: %SOURCE_FILE% exceeds 16-bit effect slice indices; leaving this file unchanged.~
+    END ELSE BEGIN
+      PATCH_IF ability_count = 0 BEGIN
+        SET ability_count = 1
+        INNER_PATCH_SAVE $em_header(~%em_prep_seq%_0~) ~~ BEGIN
+          INSERT_BYTES 0 40 WRITE_BYTE 0 2 WRITE_BYTE 2 2 WRITE_BYTE 0xc 4
+          WRITE_SHORT 0xe 50 WRITE_SHORT 0x10 1 WRITE_SHORT 0x12 4
+          WRITE_SHORT 0x1c 1 WRITE_SHORT 0x22 1 WRITE_SHORT 0x24 1 WRITE_SHORT 0x26 1
+        END
+        SET $em_prep_ab_first(~%em_prep_seq%_0~) = em_prep_total
+        SET $em_prep_ab_cnt(~%em_prep_seq%_0~) = 0
+        SPRINT $em_prep_slice(~%em_prep_seq%_0~) ~~
+      END
+      DELETE_BYTES 0x72 (BUFFER_LENGTH - 0x72)
+      WRITE_ASCII 0 ~SPL V1  ~
+      INSERT_BYTES 0x72 (ability_count * 40)
+      WRITE_LONG 0x64 0x72 WRITE_SHORT 0x68 ability_count
+      SET effect_offset = BUFFER_LENGTH WRITE_LONG 0x6a effect_offset WRITE_SHORT 0x6e 0
+      INSERT_BYTES effect_offset (casting_count * 48)
+      PATCH_IF casting_count > 0 BEGIN
+        WRITE_ASCIIE effect_offset ~%em_cast%~ (casting_count * 48)
+      END
+      FOR (em_a = 0; em_a < ability_count; ++em_a) BEGIN
+        SPRINT em_raw $em_header(~%em_prep_seq%_%em_a%~)
+        WRITE_ASCIIE (0x72 + em_a * 40) ~%em_raw%~ (40)
+        SET em_out_f = $em_prep_ab_first(~%em_prep_seq%_%em_a%~)
+        SET em_out_c = $em_prep_ab_cnt(~%em_prep_seq%_%em_a%~)
+        PATCH_IF VARIABLE_IS_SET $em_prep_slice(~%em_prep_seq%_%em_a%~) AND em_out_c > 0 BEGIN
+          SPRINT em_raw $em_prep_slice(~%em_prep_seq%_%em_a%~)
+          SET em_dest = BUFFER_LENGTH INSERT_BYTES em_dest (em_out_c * 48)
+          WRITE_ASCIIE em_dest ~%em_raw%~ (em_out_c * 48)
+        END
+        WRITE_SHORT (0x72 + em_a * 40 + 0x20) em_out_f
+        WRITE_SHORT (0x72 + em_a * 40 + 0x1e) em_out_c
+      END
+      PATCH_IF em_prep_tail_len > 0 BEGIN
+        SET em_dest = BUFFER_LENGTH
+        INSERT_BYTES em_dest em_prep_tail_len
+        WRITE_ASCIIE em_dest ~%em_prep_tail%~ (em_prep_tail_len)
+      END
     END
   END
 END
@@ -222,6 +295,7 @@ DEFINE_PATCH_FUNCTION cbr_em_rebuild_beneficial
     have_innate_horror = 0
     have_hopelessness = 0
     have_symbol = 0
+    eeex_live = 0
   STR_VAR
     courage_resref = ~~
     hope_resref = ~~
@@ -230,9 +304,16 @@ DEFINE_PATCH_FUNCTION cbr_em_rebuild_beneficial
     innate_horror_resref = ~~
     hopelessness_resref = ~~
     symbol_resref = ~~
+  RET
+    hook_ok
 BEGIN
-  LPF cbr_em_prepare_spl RET em_readable = readable END
-  PATCH_IF em_readable BEGIN
+  SET hook_ok = 0
+  // Snapshot the untouched original buffer before any rebuild or layout work (P2-12).
+  // Rebuild directly from the validated source without destructive pre-repacking so
+  // overlapping replaceable slices never falsely overflow and exact rebuilt sizes govern
+  // deduplication (P2-11).
+  SET cbr_em_bb_orig_len = BUFFER_LENGTH
+  READ_ASCII 0 cbr_em_bb_orig_buf (cbr_em_bb_orig_len)
   LPF cbr_em_validate_spl
     STR_VAR partition_error = ~CBR_EM_ERR_BENEFICIAL_PARTITION~
     RET
@@ -242,36 +323,300 @@ BEGIN
       cbr_em_bb_effect_count = effect_count
       cbr_em_bb_cast_first = casting_first
       cbr_em_bb_cast_count = casting_count
+      em_readable = readable
   END
-
-  // Casting features remain an exact opaque prefix.
-  FOR (cbr_em_bb_i = 0; cbr_em_bb_i < cbr_em_bb_cast_count; ++cbr_em_bb_i) BEGIN
-    LPF cbr_em_append_raw_effect
-      INT_VAR source_offset = cbr_em_bb_effect_offset + (cbr_em_bb_cast_first + cbr_em_bb_i) * 0x30
+  PATCH_IF em_readable BEGIN
+  PATCH_IF (NOT VARIABLE_IS_SET cbr_em_bb_seq) BEGIN SET cbr_em_bb_seq = 0 END
+  SET cbr_em_bb_seq += 1
+  READ_ASCII 0 cbr_em_bb_head (0x72)
+  SET cbr_em_bb_end = 0x72
+  PATCH_IF cbr_em_bb_ability_count > 0 AND (cbr_em_bb_ability_offset + cbr_em_bb_ability_count * 0x28) > cbr_em_bb_end BEGIN
+    SET cbr_em_bb_end = cbr_em_bb_ability_offset + cbr_em_bb_ability_count * 0x28
+  END
+  PATCH_IF cbr_em_bb_effect_count > 0 AND (cbr_em_bb_effect_offset + cbr_em_bb_effect_count * 0x30) > cbr_em_bb_end BEGIN
+    SET cbr_em_bb_end = cbr_em_bb_effect_offset + cbr_em_bb_effect_count * 0x30
+  END
+  SPRINT cbr_em_bb_tail ~~
+  PATCH_IF cbr_em_bb_end < cbr_em_bb_orig_len BEGIN
+    READ_ASCII cbr_em_bb_end cbr_em_bb_tail (cbr_em_bb_orig_len - cbr_em_bb_end)
+  END
+  SPRINT cbr_em_bb_out_ab ~~
+  SET cbr_em_bb_synth = 0
+  PATCH_IF cbr_em_bb_ability_count = 0 BEGIN
+    SET cbr_em_bb_ability_count = 1
+    SET cbr_em_bb_synth = 1
+    INNER_PATCH_SAVE $cbr_em_bb_hdr(~%cbr_em_bb_seq%_0~) ~~ BEGIN
+      INSERT_BYTES 0 40 WRITE_BYTE 0 2 WRITE_BYTE 2 2 WRITE_BYTE 0xc 4
+      WRITE_SHORT 0xe 50 WRITE_SHORT 0x10 1 WRITE_SHORT 0x12 4
+      WRITE_SHORT 0x1c 1 WRITE_SHORT 0x22 1 WRITE_SHORT 0x24 1 WRITE_SHORT 0x26 1
+    END
+    SET $cbr_em_bb_old_f(~%cbr_em_bb_seq%_0~) = 0
+    SET $cbr_em_bb_old_c(~%cbr_em_bb_seq%_0~) = 0
+  END ELSE BEGIN
+    FOR (cbr_em_bb_ab = 0; cbr_em_bb_ab < cbr_em_bb_ability_count; ++cbr_em_bb_ab) BEGIN
+      SET cbr_em_bb_header = cbr_em_bb_ability_offset + cbr_em_bb_ab * 0x28
+      READ_ASCII cbr_em_bb_header $cbr_em_bb_hdr(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~) (0x28)
+      READ_SHORT (cbr_em_bb_header + 0x1e) cbr_em_bb_oc
+      READ_SHORT (cbr_em_bb_header + 0x20) cbr_em_bb_of
+      SET $cbr_em_bb_old_f(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~) = cbr_em_bb_of
+      SET $cbr_em_bb_old_c(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~) = cbr_em_bb_oc
     END
   END
-  SET cbr_em_bb_total = cbr_em_bb_cast_count
-
-  // Every ability (level) header receives its own rebuilt recipient slice:
-  // the owned administrative and payload records are canonical, while each
-  // header keeps its own presentation and foreign markers in donor order.
-  // Appending after the original table leaves every source offset readable;
-  // the original table is deleted only after all headers are rebuilt.  Each
-  // header reads only its own (first, count), so headers that shared or
-  // overlapped input records get independent output slices.
+  // Compute exact post-rebuild slice sizes before choosing independent vs deduplicated layout (P2-11).
+  SET cbr_em_bb_fixed_cnt = 2
+  PATCH_IF (is_courage = 1) BEGIN
+    SET cbr_em_bb_fixed_cnt += have_fear + have_horror + have_innate_horror + 6
+  END ELSE BEGIN
+    SET cbr_em_bb_fixed_cnt += have_hopelessness + have_symbol + 4
+  END
+  PATCH_IF (portrait_icon >= 0) BEGIN SET cbr_em_bb_fixed_cnt += 1 END
+  PATCH_IF (spell_state >= 0) BEGIN SET cbr_em_bb_fixed_cnt += 1 END
+  PATCH_IF is_courage = 1 BEGIN
+    SPRINT cbr_em_bb_cross_res ~%hope_resref%~
+  END ELSE BEGIN
+    SPRINT cbr_em_bb_cross_res ~%courage_resref%~
+  END
+  SPRINT cbr_em_bb_cast_kept_raw ~~
+  SET cbr_em_bb_kept_cast_count = 0
+  FOR (cbr_em_bb_ci = 0; cbr_em_bb_ci < cbr_em_bb_cast_count; ++cbr_em_bb_ci) BEGIN
+    SET cbr_em_bb_cfx = cbr_em_bb_effect_offset + (cbr_em_bb_cast_first + cbr_em_bb_ci) * 0x30
+    READ_SHORT cbr_em_bb_cfx cbr_em_bb_cop
+    READ_ASCII (cbr_em_bb_cfx + 0x14) cbr_em_bb_cres (8) NULL
+    PATCH_IF NOT (cbr_em_bb_cop = 321 AND ~%cbr_em_bb_cres%~ STRING_EQUAL_CASE ~%cbr_em_bb_cross_res%~) BEGIN
+      READ_ASCII cbr_em_bb_cfx cbr_em_bb_crow (0x30)
+      SPRINT cbr_em_bb_cast_kept_raw ~%cbr_em_bb_cast_kept_raw%%cbr_em_bb_crow%~
+      ++cbr_em_bb_kept_cast_count
+    END
+  END
+  SET cbr_em_bb_exp = cbr_em_bb_kept_cast_count
+  SET cbr_em_bb_raw_fits = (cbr_em_bb_kept_cast_count <= 0xffff) ? 1 : 0
+  SET cbr_em_bb_exp_dedup = cbr_em_bb_kept_cast_count
+  SET cbr_em_bb_pre_fits = (cbr_em_bb_kept_cast_count <= 0xffff) ? 1 : 0
   FOR (cbr_em_bb_ab = 0; cbr_em_bb_ab < cbr_em_bb_ability_count; ++cbr_em_bb_ab) BEGIN
-    SET cbr_em_bb_header = cbr_em_bb_ability_offset + cbr_em_bb_ab * 0x28
-    READ_SHORT (cbr_em_bb_header + 0x1e) cbr_em_bb_old_count
-    READ_SHORT (cbr_em_bb_header + 0x20) cbr_em_bb_old_first
-    SET $cbr_em_bb_first(~%cbr_em_bb_ab%~) = cbr_em_bb_total
+    SET cbr_em_bb_old_first = $cbr_em_bb_old_f(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~)
+    SET cbr_em_bb_old_count = $cbr_em_bb_old_c(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~)
+    SPRINT cbr_em_bb_src_k ~%cbr_em_bb_seq%_%cbr_em_bb_old_first%_%cbr_em_bb_old_count%~
+    PATCH_IF VARIABLE_IS_SET $cbr_em_bb_src_ekey(~%cbr_em_bb_src_k%~) BEGIN
+      SPRINT cbr_em_bb_ekey $cbr_em_bb_src_ekey(~%cbr_em_bb_src_k%~)
+    END ELSE BEGIN
+    SET cbr_em_bb_kept_p = 0
+    SET cbr_em_bb_kept_m = 0
+    SET cbr_em_bb_kh1 = 0x711c9dc5
+    SET cbr_em_bb_kh2 = 5381
+    FOR (cbr_em_bb_i = 0; cbr_em_bb_i < cbr_em_bb_old_count; ++cbr_em_bb_i) BEGIN
+      SET cbr_em_bb_fx = cbr_em_bb_effect_offset + (cbr_em_bb_old_first + cbr_em_bb_i) * 0x30
+      READ_SHORT cbr_em_bb_fx cbr_em_bb_opcode
+      PATCH_IF (cbr_em_bb_opcode = 61 || cbr_em_bb_opcode = 141
+             || (cbr_em_bb_opcode = 142 && portrait_icon < 0)
+             || cbr_em_bb_opcode = 174 || cbr_em_bb_opcode = 215) BEGIN
+        ++cbr_em_bb_kept_p
+        READ_LONG cbr_em_bb_fx cbr_em_bb_d0
+        READ_LONG (cbr_em_bb_fx + 0x04) cbr_em_bb_d1
+        READ_LONG (cbr_em_bb_fx + 0x08) cbr_em_bb_d2
+        READ_LONG (cbr_em_bb_fx + 0x0c) cbr_em_bb_d3
+        READ_LONG (cbr_em_bb_fx + 0x10) cbr_em_bb_d4
+        READ_LONG (cbr_em_bb_fx + 0x14) cbr_em_bb_d5
+        READ_LONG (cbr_em_bb_fx + 0x18) cbr_em_bb_d6
+        READ_LONG (cbr_em_bb_fx + 0x1c) cbr_em_bb_d7
+        READ_LONG (cbr_em_bb_fx + 0x20) cbr_em_bb_d8
+        READ_LONG (cbr_em_bb_fx + 0x24) cbr_em_bb_d9
+        READ_LONG (cbr_em_bb_fx + 0x28) cbr_em_bb_d10
+        READ_LONG (cbr_em_bb_fx + 0x2c) cbr_em_bb_d11
+        SET cbr_em_bb_kh1 = ((cbr_em_bb_kh1 BXOR (cbr_em_bb_d0 + cbr_em_bb_d1 * 3 + cbr_em_bb_d2 * 5 + cbr_em_bb_d3 * 7 + cbr_em_bb_d4 * 11 + cbr_em_bb_d5 * 13)) * 16777619) BAND 0x7fffffff
+        SET cbr_em_bb_kh1 = ((cbr_em_bb_kh1 BXOR (cbr_em_bb_d6 + cbr_em_bb_d7 * 3 + cbr_em_bb_d8 * 5 + cbr_em_bb_d9 * 7 + cbr_em_bb_d10 * 11 + cbr_em_bb_d11 * 13)) * 16777619) BAND 0x7fffffff
+        SET cbr_em_bb_kh2 = ((cbr_em_bb_kh2 * 33) + cbr_em_bb_d0 + cbr_em_bb_d2 + cbr_em_bb_d5 + cbr_em_bb_d6 + cbr_em_bb_d9 + cbr_em_bb_d11) BAND 0x7fffffff
+      END
+    END
+    FOR (cbr_em_bb_i = 0; cbr_em_bb_i < cbr_em_bb_old_count; ++cbr_em_bb_i) BEGIN
+      SET cbr_em_bb_fx = cbr_em_bb_effect_offset + (cbr_em_bb_old_first + cbr_em_bb_i) * 0x30
+      READ_SHORT cbr_em_bb_fx cbr_em_bb_opcode
+      PATCH_IF (cbr_em_bb_opcode = 328) BEGIN
+        READ_LONG (cbr_em_bb_fx + 0x08) cbr_em_bb_state
+        PATCH_IF (spell_state < 0 || cbr_em_bb_state != spell_state) BEGIN
+          ++cbr_em_bb_kept_m
+          READ_LONG cbr_em_bb_fx cbr_em_bb_d0
+          READ_LONG (cbr_em_bb_fx + 0x04) cbr_em_bb_d1
+          READ_LONG (cbr_em_bb_fx + 0x0c) cbr_em_bb_d3
+          READ_LONG (cbr_em_bb_fx + 0x10) cbr_em_bb_d4
+          READ_LONG (cbr_em_bb_fx + 0x14) cbr_em_bb_d5
+          READ_LONG (cbr_em_bb_fx + 0x18) cbr_em_bb_d6
+          READ_LONG (cbr_em_bb_fx + 0x1c) cbr_em_bb_d7
+          READ_LONG (cbr_em_bb_fx + 0x20) cbr_em_bb_d8
+          READ_LONG (cbr_em_bb_fx + 0x24) cbr_em_bb_d9
+          READ_LONG (cbr_em_bb_fx + 0x28) cbr_em_bb_d10
+          READ_LONG (cbr_em_bb_fx + 0x2c) cbr_em_bb_d11
+          SET cbr_em_bb_kh1 = ((cbr_em_bb_kh1 BXOR (cbr_em_bb_d0 + cbr_em_bb_d1 * 3 + cbr_em_bb_state * 5 + cbr_em_bb_d3 * 7 + cbr_em_bb_d4 * 11 + cbr_em_bb_d5 * 13 + 0x31)) * 16777619) BAND 0x7fffffff
+          SET cbr_em_bb_kh1 = ((cbr_em_bb_kh1 BXOR (cbr_em_bb_d6 + cbr_em_bb_d7 * 3 + cbr_em_bb_d8 * 5 + cbr_em_bb_d9 * 7 + cbr_em_bb_d10 * 11 + cbr_em_bb_d11 * 13)) * 16777619) BAND 0x7fffffff
+          SET cbr_em_bb_kh2 = ((cbr_em_bb_kh2 * 33) + cbr_em_bb_d0 + cbr_em_bb_state + cbr_em_bb_d5 + cbr_em_bb_d6 + cbr_em_bb_d9 + cbr_em_bb_d11 + 0x31) BAND 0x7fffffff
+        END
+      END
+    END
+    SET cbr_em_bb_kept = cbr_em_bb_kept_p + cbr_em_bb_kept_m
+    PATCH_IF cbr_em_bb_kept = 0 BEGIN
+      SPRINT cbr_em_bb_ekey ~%cbr_em_bb_seq%_EMPTY~
+    END ELSE BEGIN
+      SPRINT cbr_em_bb_base ~%cbr_em_bb_seq%_P%cbr_em_bb_kept_p%_M%cbr_em_bb_kept_m%_%cbr_em_bb_kh1%_%cbr_em_bb_kh2%~
+      SET cbr_em_bb_col = 0
+      SET cbr_em_bb_bkt_done = 0
+      WHILE cbr_em_bb_bkt_done = 0 BEGIN
+        SPRINT cbr_em_bb_ekey ~%cbr_em_bb_base%_C%cbr_em_bb_col%~
+        PATCH_IF NOT VARIABLE_IS_SET $cbr_em_bb_bkt_ab(~%cbr_em_bb_ekey%~) BEGIN
+          SET $cbr_em_bb_bkt_ab(~%cbr_em_bb_ekey%~) = cbr_em_bb_ab
+          SET cbr_em_bb_bkt_done = 1
+        END ELSE BEGIN
+          SET cbr_em_bb_prev_ab = $cbr_em_bb_bkt_ab(~%cbr_em_bb_ekey%~)
+          SET cbr_em_bb_pf = $cbr_em_bb_old_f(~%cbr_em_bb_seq%_%cbr_em_bb_prev_ab%~)
+          SET cbr_em_bb_pc = $cbr_em_bb_old_c(~%cbr_em_bb_seq%_%cbr_em_bb_prev_ab%~)
+          SET cbr_em_bb_eq = 1
+          // Lockstep pass 1: kept presentation effects (61, 141, 142 if portrait_icon < 0, 174, 215).
+          SET cbr_em_bb_ia = 0
+          SET cbr_em_bb_ib = 0
+          WHILE cbr_em_bb_eq = 1 AND cbr_em_bb_ia < cbr_em_bb_old_count BEGIN
+            SET cbr_em_bb_fxa = cbr_em_bb_effect_offset + (cbr_em_bb_old_first + cbr_em_bb_ia) * 0x30
+            READ_SHORT cbr_em_bb_fxa cbr_em_bb_opa
+            PATCH_IF (cbr_em_bb_opa = 61 || cbr_em_bb_opa = 141
+                   || (cbr_em_bb_opa = 142 && portrait_icon < 0)
+                   || cbr_em_bb_opa = 174 || cbr_em_bb_opa = 215) BEGIN
+              SET cbr_em_bb_fnd = 0
+              WHILE cbr_em_bb_fnd = 0 AND cbr_em_bb_ib < cbr_em_bb_pc BEGIN
+                SET cbr_em_bb_fxb = cbr_em_bb_effect_offset + (cbr_em_bb_pf + cbr_em_bb_ib) * 0x30
+                READ_SHORT cbr_em_bb_fxb cbr_em_bb_opb
+                PATCH_IF (cbr_em_bb_opb = 61 || cbr_em_bb_opb = 141
+                       || (cbr_em_bb_opb = 142 && portrait_icon < 0)
+                       || cbr_em_bb_opb = 174 || cbr_em_bb_opb = 215) BEGIN
+                  SET cbr_em_bb_fnd = 1
+                END ELSE BEGIN
+                  ++cbr_em_bb_ib
+                END
+              END
+              PATCH_IF cbr_em_bb_fnd = 0 BEGIN
+                SET cbr_em_bb_eq = 0
+              END ELSE BEGIN
+                FOR (cbr_em_bb_b = 0; cbr_em_bb_b < 0x30 AND cbr_em_bb_eq = 1; cbr_em_bb_b += 4) BEGIN
+                  READ_LONG (cbr_em_bb_fxa + cbr_em_bb_b) cbr_em_bb_dwa
+                  READ_LONG (cbr_em_bb_fxb + cbr_em_bb_b) cbr_em_bb_dwb
+                  PATCH_IF cbr_em_bb_dwa != cbr_em_bb_dwb BEGIN SET cbr_em_bb_eq = 0 END
+                END
+                ++cbr_em_bb_ib
+              END
+            END
+            ++cbr_em_bb_ia
+          END
+          // Lockstep pass 2: kept foreign op328 effects.
+          SET cbr_em_bb_ia = 0
+          SET cbr_em_bb_ib = 0
+          WHILE cbr_em_bb_eq = 1 AND cbr_em_bb_ia < cbr_em_bb_old_count BEGIN
+            SET cbr_em_bb_fxa = cbr_em_bb_effect_offset + (cbr_em_bb_old_first + cbr_em_bb_ia) * 0x30
+            READ_SHORT cbr_em_bb_fxa cbr_em_bb_opa
+            SET cbr_em_bb_ka = 0
+            PATCH_IF (cbr_em_bb_opa = 328) BEGIN
+              READ_LONG (cbr_em_bb_fxa + 0x08) cbr_em_bb_sta
+              PATCH_IF (spell_state < 0 || cbr_em_bb_sta != spell_state) BEGIN SET cbr_em_bb_ka = 1 END
+            END
+            PATCH_IF cbr_em_bb_ka = 1 BEGIN
+              SET cbr_em_bb_fnd = 0
+              WHILE cbr_em_bb_fnd = 0 AND cbr_em_bb_ib < cbr_em_bb_pc BEGIN
+                SET cbr_em_bb_fxb = cbr_em_bb_effect_offset + (cbr_em_bb_pf + cbr_em_bb_ib) * 0x30
+                READ_SHORT cbr_em_bb_fxb cbr_em_bb_opb
+                PATCH_IF (cbr_em_bb_opb = 328) BEGIN
+                  READ_LONG (cbr_em_bb_fxb + 0x08) cbr_em_bb_stb
+                  PATCH_IF (spell_state < 0 || cbr_em_bb_stb != spell_state) BEGIN SET cbr_em_bb_fnd = 1 END
+                END
+                PATCH_IF cbr_em_bb_fnd = 0 BEGIN ++cbr_em_bb_ib END
+              END
+              PATCH_IF cbr_em_bb_fnd = 0 BEGIN
+                SET cbr_em_bb_eq = 0
+              END ELSE BEGIN
+                FOR (cbr_em_bb_b = 0; cbr_em_bb_b < 0x30 AND cbr_em_bb_eq = 1; cbr_em_bb_b += 4) BEGIN
+                  READ_LONG (cbr_em_bb_fxa + cbr_em_bb_b) cbr_em_bb_dwa
+                  READ_LONG (cbr_em_bb_fxb + cbr_em_bb_b) cbr_em_bb_dwb
+                  PATCH_IF cbr_em_bb_dwa != cbr_em_bb_dwb BEGIN SET cbr_em_bb_eq = 0 END
+                END
+                ++cbr_em_bb_ib
+              END
+            END
+            ++cbr_em_bb_ia
+          END
+          PATCH_IF cbr_em_bb_eq = 1 BEGIN
+            SET cbr_em_bb_bkt_done = 1
+          END ELSE BEGIN
+            ++cbr_em_bb_col
+          END
+        END
+      END
+    END
+    SPRINT $cbr_em_bb_src_ekey(~%cbr_em_bb_src_k%~) ~%cbr_em_bb_ekey%~
+    END
+    SPRINT $cbr_em_bb_ab_key(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~) ~%cbr_em_bb_ekey%~
+    PATCH_IF VARIABLE_IS_SET $cbr_em_bb_est_cnt(~%cbr_em_bb_ekey%~) BEGIN
+      SET cbr_em_bb_exact = $cbr_em_bb_est_cnt(~%cbr_em_bb_ekey%~)
+    END ELSE BEGIN
+      SET cbr_em_bb_exact = cbr_em_bb_fixed_cnt + cbr_em_bb_kept
+      SET $cbr_em_bb_est_cnt(~%cbr_em_bb_ekey%~) = cbr_em_bb_exact
+      PATCH_IF cbr_em_bb_exp_dedup > 0xffff OR cbr_em_bb_exact > 0xffff OR (cbr_em_bb_exp_dedup + cbr_em_bb_exact) > 0x10000 BEGIN
+        SET cbr_em_bb_pre_fits = 0
+      END
+      SET cbr_em_bb_exp_dedup += cbr_em_bb_exact
+    END
+    PATCH_IF cbr_em_bb_exp > 0xffff OR cbr_em_bb_exact > 0xffff OR (cbr_em_bb_exp + cbr_em_bb_exact) > 0x10000 BEGIN
+      SET cbr_em_bb_raw_fits = 0
+    END
+    SET cbr_em_bb_exp += cbr_em_bb_exact
+  END
+  PATCH_IF NOT cbr_em_bb_pre_fits BEGIN
+    PATCH_PRINT ~CBR Emotion: %SOURCE_FILE% exceeds 16-bit effect slice indices; leaving this file unchanged.~
+  END ELSE BEGIN
+  SET cbr_em_bb_dedup = (cbr_em_bb_raw_fits = 0) ? 1 : 0
+  // Casting features preserve unrelated effects while retiring owned unconditional cross-removers.
+  SET cbr_em_bb_new_fx_off = BUFFER_LENGTH
+  PATCH_IF cbr_em_bb_kept_cast_count > 0 BEGIN
+    SET cbr_em_bb_cast_bytes = cbr_em_bb_kept_cast_count * 0x30
+    INSERT_BYTES cbr_em_bb_new_fx_off cbr_em_bb_cast_bytes
+    WRITE_ASCIIE cbr_em_bb_new_fx_off ~%cbr_em_bb_cast_kept_raw%~ (cbr_em_bb_cast_bytes)
+  END
+  SET cbr_em_bb_total = cbr_em_bb_kept_cast_count
+  SET cbr_em_bb_fits = (cbr_em_bb_total <= 0xffff) ? 1 : 0
+  CLEAR_ARRAY cbr_em_bb_cache_first
+  CLEAR_ARRAY cbr_em_bb_cache_cnt
+
+  // Every ability (level) header receives its own rebuilt recipient slice; deduplicate
+  // shared slices only when exact rebuilt expansion would overflow 16-bit effect indices (P2-11).
+  FOR (cbr_em_bb_ab = 0; cbr_em_bb_ab < cbr_em_bb_ability_count; ++cbr_em_bb_ab) BEGIN
+    SET cbr_em_bb_old_count = $cbr_em_bb_old_c(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~)
+    SET cbr_em_bb_old_first = $cbr_em_bb_old_f(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~)
+    SPRINT cbr_em_bb_ckey $cbr_em_bb_ab_key(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~)
+    PATCH_IF cbr_em_bb_dedup AND VARIABLE_IS_SET $cbr_em_bb_cache_first(~%cbr_em_bb_ckey%~) BEGIN
+      SET $cbr_em_bb_first(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~) = $cbr_em_bb_cache_first(~%cbr_em_bb_ckey%~)
+      SET $cbr_em_bb_count(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~) = $cbr_em_bb_cache_cnt(~%cbr_em_bb_ckey%~)
+    END ELSE BEGIN
+    SET cbr_em_bb_slice_start = cbr_em_bb_total
+    SET $cbr_em_bb_first(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~) = cbr_em_bb_total
 
     // Last cast wins, including a same-spell refresh.
+    // Under EEex live Challenge Mode, route the cross-spell removal through
+    // op402 CBREMOEX so EmotionNoStack can be toggled live per run.
     PATCH_IF (is_courage = 1) BEGIN
       LPF cbr_em_append_transition STR_VAR resource = EVAL ~%courage_resref%~ END
-      LPF cbr_em_append_transition STR_VAR resource = EVAL ~%hope_resref%~ END
+      PATCH_IF (eeex_live = 1) BEGIN
+        LPF cbr_em_append_effect
+          INT_VAR opcode = 402 target = 2 power = 4 parameter1 = 1 timing = 1
+                  resist_dispel = 2 probability1 = 100
+          STR_VAR resource = ~CBREMOEX~
+        END
+      END ELSE BEGIN
+        LPF cbr_em_append_transition STR_VAR resource = EVAL ~%hope_resref%~ END
+      END
     END ELSE BEGIN
       LPF cbr_em_append_transition STR_VAR resource = EVAL ~%hope_resref%~ END
-      LPF cbr_em_append_transition STR_VAR resource = EVAL ~%courage_resref%~ END
+      PATCH_IF (eeex_live = 1) BEGIN
+        LPF cbr_em_append_effect
+          INT_VAR opcode = 402 target = 2 power = 4 parameter1 = 2 timing = 1
+                  resist_dispel = 2 probability1 = 100
+          STR_VAR resource = ~CBREMOEX~
+        END
+      END ELSE BEGIN
+        LPF cbr_em_append_transition STR_VAR resource = EVAL ~%courage_resref%~ END
+      END
     END
     SET cbr_em_bb_new_count = 2
 
@@ -359,19 +704,43 @@ BEGIN
         END
       END
     END
-    SET $cbr_em_bb_count(~%cbr_em_bb_ab%~) = cbr_em_bb_new_count
+    PATCH_IF cbr_em_bb_slice_start > 0xffff OR cbr_em_bb_new_count > 0xffff OR (cbr_em_bb_slice_start + cbr_em_bb_new_count) > 0x10000 BEGIN
+      SET cbr_em_bb_fits = 0
+    END
+    SET $cbr_em_bb_cache_first(~%cbr_em_bb_ckey%~) = cbr_em_bb_slice_start
+    SET $cbr_em_bb_cache_cnt(~%cbr_em_bb_ckey%~) = cbr_em_bb_new_count
+    SET $cbr_em_bb_count(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~) = cbr_em_bb_new_count
     SET cbr_em_bb_total += cbr_em_bb_new_count
+    END
   END
 
-  DELETE_BYTES cbr_em_bb_effect_offset (cbr_em_bb_effect_count * 0x30)
-  WRITE_SHORT 0x6e 0
-  WRITE_SHORT 0x70 cbr_em_bb_cast_count
+  PATCH_IF NOT cbr_em_bb_fits BEGIN
+    DELETE_BYTES 0 BUFFER_LENGTH
+    INSERT_BYTES 0 cbr_em_bb_orig_len
+    WRITE_ASCIIE 0 ~%cbr_em_bb_orig_buf%~ (cbr_em_bb_orig_len)
+    PATCH_PRINT ~CBR Emotion: %SOURCE_FILE% exceeds 16-bit effect slice indices; leaving this file unchanged.~
+  END ELSE BEGIN
+  READ_ASCII cbr_em_bb_new_fx_off cbr_em_bb_fx_buf (cbr_em_bb_total * 0x30)
   FOR (cbr_em_bb_ab = 0; cbr_em_bb_ab < cbr_em_bb_ability_count; ++cbr_em_bb_ab) BEGIN
-    SET cbr_em_bb_header = cbr_em_bb_ability_offset + cbr_em_bb_ab * 0x28
-    WRITE_BYTE (cbr_em_bb_header + 0x0c) 4
-    WRITE_SHORT (cbr_em_bb_header + 0x1e) $cbr_em_bb_count(~%cbr_em_bb_ab%~)
-    WRITE_SHORT (cbr_em_bb_header + 0x20) $cbr_em_bb_first(~%cbr_em_bb_ab%~)
+    SPRINT cbr_em_bb_hdr_bytes $cbr_em_bb_hdr(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~)
+    INNER_PATCH_SAVE cbr_em_bb_hdr_bytes ~%cbr_em_bb_hdr_bytes%~ BEGIN
+      WRITE_BYTE 0x0c 4
+      WRITE_SHORT 0x1e $cbr_em_bb_count(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~)
+      WRITE_SHORT 0x20 $cbr_em_bb_first(~%cbr_em_bb_seq%_%cbr_em_bb_ab%~)
+    END
+    SPRINT cbr_em_bb_out_ab ~%cbr_em_bb_out_ab%%cbr_em_bb_hdr_bytes%~
   END
+  SPRINT cbr_em_bb_res ~%cbr_em_bb_head%%cbr_em_bb_out_ab%%cbr_em_bb_fx_buf%%cbr_em_bb_tail%~
+  SET cbr_em_bb_res_len = STRING_LENGTH ~%cbr_em_bb_res%~
+  DELETE_BYTES 0 BUFFER_LENGTH
+  INSERT_BYTES 0 cbr_em_bb_res_len
+  WRITE_ASCIIE 0 ~%cbr_em_bb_res%~ (cbr_em_bb_res_len)
+  WRITE_ASCII 0 ~SPL V1  ~
+  WRITE_LONG 0x64 0x72
+  WRITE_SHORT 0x68 cbr_em_bb_ability_count
+  WRITE_LONG 0x6a (0x72 + cbr_em_bb_ability_count * 0x28)
+  WRITE_SHORT 0x6e 0
+  WRITE_SHORT 0x70 cbr_em_bb_kept_cast_count
   WRITE_SHORT 0x1c 1 WRITE_LONG 0x34 4
   SET em_english = 1
   PATCH_IF VARIABLE_IS_SET EE_LANGUAGE BEGIN
@@ -382,6 +751,9 @@ BEGIN
   WRITE_LONG 0x0c name_strref
   WRITE_LONG 0x50 desc_strref
   END ELSE BEGIN PATCH_PRINT ~CBR Emotion: no translation for this language; retaining spell text.~ END
+  SET hook_ok = 1
+  END
+  END
   END
 END
 DEFINE_PATCH_FUNCTION cbr_em_rebuild_adverse
@@ -391,8 +763,10 @@ DEFINE_PATCH_FUNCTION cbr_em_rebuild_adverse
   STR_VAR
     positive_resref = ~~
 BEGIN
-  LPF cbr_em_prepare_spl RET em_readable = readable END
-  PATCH_IF em_readable BEGIN
+  // Snapshot the untouched original buffer before any rebuild or layout work (P2-12).
+  // Rebuild directly from the validated source using exact post-rebuild sizes (P2-11).
+  SET cbr_em_ba_orig_len = BUFFER_LENGTH
+  READ_ASCII 0 cbr_em_ba_orig_buf (cbr_em_ba_orig_len)
   LPF cbr_em_validate_spl
     STR_VAR partition_error = ~CBR_EM_ERR_ADVERSE_PARTITION~
     RET
@@ -402,19 +776,194 @@ BEGIN
       cbr_em_ba_effect_count = effect_count
       cbr_em_ba_cast_first = casting_first
       cbr_em_ba_cast_count = casting_count
+      em_readable = readable
   END
-  FOR (cbr_em_ba_i = 0; cbr_em_ba_i < cbr_em_ba_cast_count; ++cbr_em_ba_i) BEGIN
-    LPF cbr_em_append_raw_effect
-      INT_VAR source_offset = cbr_em_ba_effect_offset + (cbr_em_ba_cast_first + cbr_em_ba_i) * 0x30
+  PATCH_IF em_readable BEGIN
+  PATCH_IF (NOT VARIABLE_IS_SET cbr_em_ba_seq) BEGIN SET cbr_em_ba_seq = 0 END
+  SET cbr_em_ba_seq += 1
+  READ_ASCII 0 cbr_em_ba_head (0x72)
+  SET cbr_em_ba_end = 0x72
+  PATCH_IF cbr_em_ba_ability_count > 0 AND (cbr_em_ba_ability_offset + cbr_em_ba_ability_count * 0x28) > cbr_em_ba_end BEGIN
+    SET cbr_em_ba_end = cbr_em_ba_ability_offset + cbr_em_ba_ability_count * 0x28
+  END
+  PATCH_IF cbr_em_ba_effect_count > 0 AND (cbr_em_ba_effect_offset + cbr_em_ba_effect_count * 0x30) > cbr_em_ba_end BEGIN
+    SET cbr_em_ba_end = cbr_em_ba_effect_offset + cbr_em_ba_effect_count * 0x30
+  END
+  SPRINT cbr_em_ba_tail ~~
+  PATCH_IF cbr_em_ba_end < cbr_em_ba_orig_len BEGIN
+    READ_ASCII cbr_em_ba_end cbr_em_ba_tail (cbr_em_ba_orig_len - cbr_em_ba_end)
+  END
+  SPRINT cbr_em_ba_out_ab ~~
+  PATCH_IF cbr_em_ba_ability_count = 0 BEGIN
+    SET cbr_em_ba_ability_count = 1
+    INNER_PATCH_SAVE $cbr_em_ba_hdr(~%cbr_em_ba_seq%_0~) ~~ BEGIN
+      INSERT_BYTES 0 40 WRITE_BYTE 0 2 WRITE_BYTE 2 2 WRITE_BYTE 0xc 4
+      WRITE_SHORT 0xe 50 WRITE_SHORT 0x10 1 WRITE_SHORT 0x12 4
+      WRITE_SHORT 0x1c 1 WRITE_SHORT 0x22 1 WRITE_SHORT 0x24 1 WRITE_SHORT 0x26 1
+    END
+    SET $cbr_em_ba_old_f(~%cbr_em_ba_seq%_0~) = 0
+    SET $cbr_em_ba_old_c(~%cbr_em_ba_seq%_0~) = 0
+  END ELSE BEGIN
+    FOR (cbr_em_ba_ab = 0; cbr_em_ba_ab < cbr_em_ba_ability_count; ++cbr_em_ba_ab) BEGIN
+      SET cbr_em_ba_header = cbr_em_ba_ability_offset + cbr_em_ba_ab * 0x28
+      READ_ASCII cbr_em_ba_header $cbr_em_ba_hdr(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) (0x28)
+      READ_SHORT (cbr_em_ba_header + 0x1e) cbr_em_ba_oc
+      READ_SHORT (cbr_em_ba_header + 0x20) cbr_em_ba_of
+      SET $cbr_em_ba_old_f(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) = cbr_em_ba_of
+      SET $cbr_em_ba_old_c(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) = cbr_em_ba_oc
     END
   END
-  SET cbr_em_ba_total = cbr_em_ba_cast_count
+  // Compute exact post-rebuild slice sizes before choosing independent vs deduplicated layout (P2-11).
+  SET cbr_em_ba_exp = cbr_em_ba_cast_count
+  SET cbr_em_ba_raw_fits = (cbr_em_ba_cast_count <= 0xffff) ? 1 : 0
+  SET cbr_em_ba_exp_dedup = cbr_em_ba_cast_count
+  SET cbr_em_ba_pre_fits = (cbr_em_ba_cast_count <= 0xffff) ? 1 : 0
   FOR (cbr_em_ba_ab = 0; cbr_em_ba_ab < cbr_em_ba_ability_count; ++cbr_em_ba_ab) BEGIN
-    SET cbr_em_ba_header = cbr_em_ba_ability_offset + cbr_em_ba_ab * 0x28
-    READ_SHORT (cbr_em_ba_header + 0x1e) cbr_em_ba_old_count
-    READ_SHORT (cbr_em_ba_header + 0x20) cbr_em_ba_old_first
-    SET $cbr_em_ba_first(~%cbr_em_ba_ab%~) = cbr_em_ba_total
-    SET $cbr_em_ba_count(~%cbr_em_ba_ab%~) = 0
+    SET cbr_em_ba_old_first = $cbr_em_ba_old_f(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~)
+    SET cbr_em_ba_old_count = $cbr_em_ba_old_c(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~)
+    SPRINT cbr_em_ba_src_k ~%cbr_em_ba_seq%_%cbr_em_ba_old_first%_%cbr_em_ba_old_count%~
+    PATCH_IF VARIABLE_IS_SET $cbr_em_ba_src_ekey(~%cbr_em_ba_src_k%~) BEGIN
+      SPRINT cbr_em_ba_ekey $cbr_em_ba_src_ekey(~%cbr_em_ba_src_k%~)
+    END ELSE BEGIN
+    SET cbr_em_ba_kept = 0
+    SET cbr_em_ba_kh1 = 0x711c9dc5
+    SET cbr_em_ba_kh2 = 5381
+    FOR (cbr_em_ba_i = 0; cbr_em_ba_i < cbr_em_ba_old_count; ++cbr_em_ba_i) BEGIN
+      SET cbr_em_ba_fx = cbr_em_ba_effect_offset + (cbr_em_ba_old_first + cbr_em_ba_i) * 0x30
+      READ_SHORT cbr_em_ba_fx cbr_em_ba_opcode
+      SET cbr_em_ba_keep = 1
+      PATCH_IF (cbr_em_ba_opcode = 321) BEGIN
+        READ_ASCII (cbr_em_ba_fx + 0x14) cbr_em_ba_resource (8) NULL
+        PATCH_IF (~%cbr_em_ba_resource%~ STRING_EQUAL_CASE ~%positive_resref%~) BEGIN
+          SET cbr_em_ba_keep = 0
+        END
+      END
+      PATCH_IF cbr_em_ba_keep = 1 BEGIN
+        ++cbr_em_ba_kept
+        READ_LONG cbr_em_ba_fx cbr_em_ba_d0
+        READ_LONG (cbr_em_ba_fx + 0x04) cbr_em_ba_d1
+        READ_LONG (cbr_em_ba_fx + 0x08) cbr_em_ba_d2
+        READ_LONG (cbr_em_ba_fx + 0x0c) cbr_em_ba_d3
+        READ_LONG (cbr_em_ba_fx + 0x10) cbr_em_ba_d4
+        READ_LONG (cbr_em_ba_fx + 0x14) cbr_em_ba_d5
+        READ_LONG (cbr_em_ba_fx + 0x18) cbr_em_ba_d6
+        READ_LONG (cbr_em_ba_fx + 0x1c) cbr_em_ba_d7
+        READ_LONG (cbr_em_ba_fx + 0x20) cbr_em_ba_d8
+        READ_LONG (cbr_em_ba_fx + 0x24) cbr_em_ba_d9
+        READ_LONG (cbr_em_ba_fx + 0x28) cbr_em_ba_d10
+        READ_LONG (cbr_em_ba_fx + 0x2c) cbr_em_ba_d11
+        SET cbr_em_ba_kh1 = ((cbr_em_ba_kh1 BXOR (cbr_em_ba_d0 + cbr_em_ba_d1 * 3 + cbr_em_ba_d2 * 5 + cbr_em_ba_d3 * 7 + cbr_em_ba_d4 * 11 + cbr_em_ba_d5 * 13)) * 16777619) BAND 0x7fffffff
+        SET cbr_em_ba_kh1 = ((cbr_em_ba_kh1 BXOR (cbr_em_ba_d6 + cbr_em_ba_d7 * 3 + cbr_em_ba_d8 * 5 + cbr_em_ba_d9 * 7 + cbr_em_ba_d10 * 11 + cbr_em_ba_d11 * 13)) * 16777619) BAND 0x7fffffff
+        SET cbr_em_ba_kh2 = ((cbr_em_ba_kh2 * 33) + cbr_em_ba_d0 + cbr_em_ba_d2 + cbr_em_ba_d5 + cbr_em_ba_d6 + cbr_em_ba_d9 + cbr_em_ba_d11) BAND 0x7fffffff
+      END
+    END
+    PATCH_IF cbr_em_ba_kept = 0 BEGIN
+      SPRINT cbr_em_ba_ekey ~%cbr_em_ba_seq%_EMPTY~
+    END ELSE BEGIN
+      SPRINT cbr_em_ba_base ~%cbr_em_ba_seq%_K%cbr_em_ba_kept%_%cbr_em_ba_kh1%_%cbr_em_ba_kh2%~
+      SET cbr_em_ba_col = 0
+      SET cbr_em_ba_bkt_done = 0
+      WHILE cbr_em_ba_bkt_done = 0 BEGIN
+        SPRINT cbr_em_ba_ekey ~%cbr_em_ba_base%_C%cbr_em_ba_col%~
+        PATCH_IF NOT VARIABLE_IS_SET $cbr_em_ba_bkt_ab(~%cbr_em_ba_ekey%~) BEGIN
+          SET $cbr_em_ba_bkt_ab(~%cbr_em_ba_ekey%~) = cbr_em_ba_ab
+          SET cbr_em_ba_bkt_done = 1
+        END ELSE BEGIN
+          SET cbr_em_ba_prev_ab = $cbr_em_ba_bkt_ab(~%cbr_em_ba_ekey%~)
+          SET cbr_em_ba_pf = $cbr_em_ba_old_f(~%cbr_em_ba_seq%_%cbr_em_ba_prev_ab%~)
+          SET cbr_em_ba_pc = $cbr_em_ba_old_c(~%cbr_em_ba_seq%_%cbr_em_ba_prev_ab%~)
+          SET cbr_em_ba_eq = 1
+          SET cbr_em_ba_ia = 0
+          SET cbr_em_ba_ib = 0
+          WHILE cbr_em_ba_eq = 1 AND cbr_em_ba_ia < cbr_em_ba_old_count BEGIN
+            SET cbr_em_ba_fxa = cbr_em_ba_effect_offset + (cbr_em_ba_old_first + cbr_em_ba_ia) * 0x30
+            READ_SHORT cbr_em_ba_fxa cbr_em_ba_opa
+            SET cbr_em_ba_ka = 1
+            PATCH_IF (cbr_em_ba_opa = 321) BEGIN
+              READ_ASCII (cbr_em_ba_fxa + 0x14) cbr_em_ba_resa (8) NULL
+              PATCH_IF (~%cbr_em_ba_resa%~ STRING_EQUAL_CASE ~%positive_resref%~) BEGIN SET cbr_em_ba_ka = 0 END
+            END
+            PATCH_IF cbr_em_ba_ka = 1 BEGIN
+              SET cbr_em_ba_fnd = 0
+              WHILE cbr_em_ba_fnd = 0 AND cbr_em_ba_ib < cbr_em_ba_pc BEGIN
+                SET cbr_em_ba_fxb = cbr_em_ba_effect_offset + (cbr_em_ba_pf + cbr_em_ba_ib) * 0x30
+                READ_SHORT cbr_em_ba_fxb cbr_em_ba_opb
+                SET cbr_em_ba_kb = 1
+                PATCH_IF (cbr_em_ba_opb = 321) BEGIN
+                  READ_ASCII (cbr_em_ba_fxb + 0x14) cbr_em_ba_resb (8) NULL
+                  PATCH_IF (~%cbr_em_ba_resb%~ STRING_EQUAL_CASE ~%positive_resref%~) BEGIN SET cbr_em_ba_kb = 0 END
+                END
+                PATCH_IF cbr_em_ba_kb = 1 BEGIN
+                  SET cbr_em_ba_fnd = 1
+                END ELSE BEGIN
+                  ++cbr_em_ba_ib
+                END
+              END
+              PATCH_IF cbr_em_ba_fnd = 0 BEGIN
+                SET cbr_em_ba_eq = 0
+              END ELSE BEGIN
+                FOR (cbr_em_ba_b = 0; cbr_em_ba_b < 0x30 AND cbr_em_ba_eq = 1; cbr_em_ba_b += 4) BEGIN
+                  READ_LONG (cbr_em_ba_fxa + cbr_em_ba_b) cbr_em_ba_dwa
+                  READ_LONG (cbr_em_ba_fxb + cbr_em_ba_b) cbr_em_ba_dwb
+                  PATCH_IF cbr_em_ba_dwa != cbr_em_ba_dwb BEGIN SET cbr_em_ba_eq = 0 END
+                END
+                ++cbr_em_ba_ib
+              END
+            END
+            ++cbr_em_ba_ia
+          END
+          PATCH_IF cbr_em_ba_eq = 1 BEGIN
+            SET cbr_em_ba_bkt_done = 1
+          END ELSE BEGIN
+            ++cbr_em_ba_col
+          END
+        END
+      END
+    END
+    SPRINT $cbr_em_ba_src_ekey(~%cbr_em_ba_src_k%~) ~%cbr_em_ba_ekey%~
+    END
+    SPRINT $cbr_em_ba_ab_key(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) ~%cbr_em_ba_ekey%~
+    PATCH_IF VARIABLE_IS_SET $cbr_em_ba_est_cnt(~%cbr_em_ba_ekey%~) BEGIN
+      SET cbr_em_ba_exact = $cbr_em_ba_est_cnt(~%cbr_em_ba_ekey%~)
+    END ELSE BEGIN
+      SET cbr_em_ba_exact = cbr_em_ba_kept + 1
+      SET $cbr_em_ba_est_cnt(~%cbr_em_ba_ekey%~) = cbr_em_ba_exact
+      PATCH_IF cbr_em_ba_exp_dedup > 0xffff OR cbr_em_ba_exact > 0xffff OR (cbr_em_ba_exp_dedup + cbr_em_ba_exact) > 0x10000 BEGIN
+        SET cbr_em_ba_pre_fits = 0
+      END
+      SET cbr_em_ba_exp_dedup += cbr_em_ba_exact
+    END
+    PATCH_IF cbr_em_ba_exp > 0xffff OR cbr_em_ba_exact > 0xffff OR (cbr_em_ba_exp + cbr_em_ba_exact) > 0x10000 BEGIN
+      SET cbr_em_ba_raw_fits = 0
+    END
+    SET cbr_em_ba_exp += cbr_em_ba_exact
+  END
+  PATCH_IF NOT cbr_em_ba_pre_fits BEGIN
+    PATCH_PRINT ~CBR Emotion: %SOURCE_FILE% exceeds 16-bit effect slice indices; leaving this file unchanged.~
+  END ELSE BEGIN
+  SET cbr_em_ba_dedup = (cbr_em_ba_raw_fits = 0) ? 1 : 0
+  SET cbr_em_ba_new_fx_off = BUFFER_LENGTH
+  PATCH_IF cbr_em_ba_cast_count > 0 BEGIN
+    SET cbr_em_ba_cast_bytes = cbr_em_ba_cast_count * 0x30
+    READ_ASCII (cbr_em_ba_effect_offset + cbr_em_ba_cast_first * 0x30) cbr_em_ba_cast_raw (cbr_em_ba_cast_bytes)
+    INSERT_BYTES cbr_em_ba_new_fx_off cbr_em_ba_cast_bytes
+    WRITE_ASCIIE cbr_em_ba_new_fx_off ~%cbr_em_ba_cast_raw%~ (cbr_em_ba_cast_bytes)
+  END
+  SET cbr_em_ba_total = cbr_em_ba_cast_count
+  SET cbr_em_ba_fits = (cbr_em_ba_total <= 0xffff) ? 1 : 0
+  CLEAR_ARRAY cbr_em_ba_cache_first
+  CLEAR_ARRAY cbr_em_ba_cache_cnt
+  FOR (cbr_em_ba_ab = 0; cbr_em_ba_ab < cbr_em_ba_ability_count; ++cbr_em_ba_ab) BEGIN
+    SET cbr_em_ba_old_count = $cbr_em_ba_old_c(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~)
+    SET cbr_em_ba_old_first = $cbr_em_ba_old_f(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~)
+    SPRINT cbr_em_ba_ckey $cbr_em_ba_ab_key(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~)
+    PATCH_IF cbr_em_ba_dedup AND VARIABLE_IS_SET $cbr_em_ba_cache_first(~%cbr_em_ba_ckey%~) BEGIN
+      SET $cbr_em_ba_first(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) = $cbr_em_ba_cache_first(~%cbr_em_ba_ckey%~)
+      SET $cbr_em_ba_count(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) = $cbr_em_ba_cache_cnt(~%cbr_em_ba_ckey%~)
+    END ELSE BEGIN
+    SET cbr_em_ba_slice_start = cbr_em_ba_total
+    SET $cbr_em_ba_first(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) = cbr_em_ba_total
+    SET $cbr_em_ba_count(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) = 0
     SET em_wrote_remover = 0
     PATCH_IF (unconditional = 1) BEGIN
       SET em_wrote_remover = 1
@@ -423,7 +972,7 @@ BEGIN
         STR_VAR resource = EVAL ~%positive_resref%~
       END
       ++cbr_em_ba_total
-      SET $cbr_em_ba_count(~%cbr_em_ba_ab%~) = 1
+      SET $cbr_em_ba_count(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) = 1
     END
     FOR (cbr_em_ba_i = 0; cbr_em_ba_i < cbr_em_ba_old_count; ++cbr_em_ba_i) BEGIN
       SET cbr_em_ba_fx = cbr_em_ba_effect_offset + (cbr_em_ba_old_first + cbr_em_ba_i) * 0x30
@@ -451,12 +1000,12 @@ BEGIN
           STR_VAR resource = EVAL ~%positive_resref%~
         END
         ++cbr_em_ba_total
-        SET $cbr_em_ba_count(~%cbr_em_ba_ab%~) = $cbr_em_ba_count(~%cbr_em_ba_ab%~) + 1
+        SET $cbr_em_ba_count(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) = $cbr_em_ba_count(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) + 1
       END
       PATCH_IF (cbr_em_ba_owned = 0) BEGIN
         LPF cbr_em_append_raw_effect INT_VAR source_offset = cbr_em_ba_fx END
         ++cbr_em_ba_total
-        SET $cbr_em_ba_count(~%cbr_em_ba_ab%~) = $cbr_em_ba_count(~%cbr_em_ba_ab%~) + 1
+        SET $cbr_em_ba_count(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) = $cbr_em_ba_count(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) + 1
       END
     END
     PATCH_IF NOT em_wrote_remover BEGIN
@@ -464,16 +1013,42 @@ BEGIN
         INT_VAR opcode = 321 target = 2 power = 4 timing = 1 resist_dispel = 1 save_type = 1
         STR_VAR resource = EVAL ~%positive_resref%~ END
       ++cbr_em_ba_total
-      SET $cbr_em_ba_count(~%cbr_em_ba_ab%~) = $cbr_em_ba_count(~%cbr_em_ba_ab%~) + 1
+      SET $cbr_em_ba_count(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) = $cbr_em_ba_count(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) + 1
+    END
+    PATCH_IF cbr_em_ba_slice_start > 0xffff OR $cbr_em_ba_count(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~) > 0xffff OR (cbr_em_ba_slice_start + $cbr_em_ba_count(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~)) > 0x10000 BEGIN
+      SET cbr_em_ba_fits = 0
+    END
+    SET $cbr_em_ba_cache_first(~%cbr_em_ba_ckey%~) = cbr_em_ba_slice_start
+    SET $cbr_em_ba_cache_cnt(~%cbr_em_ba_ckey%~) = $cbr_em_ba_count(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~)
     END
   END
-  DELETE_BYTES cbr_em_ba_effect_offset (cbr_em_ba_effect_count * 0x30)
+  PATCH_IF NOT cbr_em_ba_fits BEGIN
+    DELETE_BYTES 0 BUFFER_LENGTH
+    INSERT_BYTES 0 cbr_em_ba_orig_len
+    WRITE_ASCIIE 0 ~%cbr_em_ba_orig_buf%~ (cbr_em_ba_orig_len)
+    PATCH_PRINT ~CBR Emotion: %SOURCE_FILE% exceeds 16-bit effect slice indices; leaving this file unchanged.~
+  END ELSE BEGIN
+  READ_ASCII cbr_em_ba_new_fx_off cbr_em_ba_fx_buf (cbr_em_ba_total * 0x30)
+  FOR (cbr_em_ba_ab = 0; cbr_em_ba_ab < cbr_em_ba_ability_count; ++cbr_em_ba_ab) BEGIN
+    SPRINT cbr_em_ba_hdr_bytes $cbr_em_ba_hdr(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~)
+    INNER_PATCH_SAVE cbr_em_ba_hdr_bytes ~%cbr_em_ba_hdr_bytes%~ BEGIN
+      WRITE_SHORT 0x1e $cbr_em_ba_count(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~)
+      WRITE_SHORT 0x20 $cbr_em_ba_first(~%cbr_em_ba_seq%_%cbr_em_ba_ab%~)
+    END
+    SPRINT cbr_em_ba_out_ab ~%cbr_em_ba_out_ab%%cbr_em_ba_hdr_bytes%~
+  END
+  SPRINT cbr_em_ba_res ~%cbr_em_ba_head%%cbr_em_ba_out_ab%%cbr_em_ba_fx_buf%%cbr_em_ba_tail%~
+  SET cbr_em_ba_res_len = STRING_LENGTH ~%cbr_em_ba_res%~
+  DELETE_BYTES 0 BUFFER_LENGTH
+  INSERT_BYTES 0 cbr_em_ba_res_len
+  WRITE_ASCIIE 0 ~%cbr_em_ba_res%~ (cbr_em_ba_res_len)
+  WRITE_ASCII 0 ~SPL V1  ~
+  WRITE_LONG 0x64 0x72
+  WRITE_SHORT 0x68 cbr_em_ba_ability_count
+  WRITE_LONG 0x6a (0x72 + cbr_em_ba_ability_count * 0x28)
   WRITE_SHORT 0x6e 0
   WRITE_SHORT 0x70 cbr_em_ba_cast_count
-  FOR (cbr_em_ba_ab = 0; cbr_em_ba_ab < cbr_em_ba_ability_count; ++cbr_em_ba_ab) BEGIN
-    SET cbr_em_ba_header = cbr_em_ba_ability_offset + cbr_em_ba_ab * 0x28
-    WRITE_SHORT (cbr_em_ba_header + 0x1e) $cbr_em_ba_count(~%cbr_em_ba_ab%~)
-    WRITE_SHORT (cbr_em_ba_header + 0x20) $cbr_em_ba_first(~%cbr_em_ba_ab%~)
+  END
   END
   END
 END
@@ -660,6 +1235,7 @@ DEFINE_ACTION_FUNCTION cbr_apply_emotion_hope_courage
     horror_present = "-1"
     innate_horror_present = "-1"
     process_scrolls = 1
+    eeex_live = 0
   STR_VAR
     resource_dir = ~~
     courage_resref = ~~
@@ -691,7 +1267,10 @@ BEGIN
   OUTER_SET cbr_em_have_symbol = FILE_EXISTS ~%resource_dir%/%symbol_resref%.SPL~
 
   // Each resource is independent; missing targets cost only that file.
+  OUTER_SET cbr_em_any_ben = 0
+  OUTER_SET cbr_em_hooks_ok = 1
   ACTION_IF FILE_EXISTS ~%resource_dir%/%courage_resref%.SPL~ BEGIN
+  OUTER_SET cbr_em_any_ben = 1
   COPY ~%resource_dir%/%courage_resref%.SPL~ ~%resource_dir%/%courage_resref%.SPL~
     LPF cbr_em_rebuild_beneficial
       INT_VAR
@@ -700,15 +1279,19 @@ BEGIN
         is_courage = 1 have_fear = cbr_em_have_fear have_horror = cbr_em_have_horror
         have_innate_horror = cbr_em_have_innate_horror
         have_hopelessness = cbr_em_have_hopelessness have_symbol = cbr_em_have_symbol
+        eeex_live = eeex_live
       STR_VAR
         courage_resref = EVAL ~%courage_resref%~ hope_resref = EVAL ~%hope_resref%~
         fear_resref = EVAL ~%fear_resref%~ horror_resref = EVAL ~%horror_resref%~
         innate_horror_resref = EVAL ~%innate_horror_resref%~
         hopelessness_resref = EVAL ~%hopelessness_resref%~ symbol_resref = EVAL ~%symbol_resref%~
+      RET cbr_em_c_ok = hook_ok
     END
+    PATCH_IF cbr_em_c_ok = 0 BEGIN SET cbr_em_hooks_ok = 0 END
   BUT_ONLY
   END ELSE BEGIN PRINT ~CBR Emotion: %courage_resref%.SPL is absent; continuing.~ END
   ACTION_IF FILE_EXISTS ~%resource_dir%/%hope_resref%.SPL~ BEGIN
+  OUTER_SET cbr_em_any_ben = 1
   COPY ~%resource_dir%/%hope_resref%.SPL~ ~%resource_dir%/%hope_resref%.SPL~
     LPF cbr_em_rebuild_beneficial
       INT_VAR
@@ -717,14 +1300,18 @@ BEGIN
         is_courage = 0 have_fear = cbr_em_have_fear have_horror = cbr_em_have_horror
         have_innate_horror = cbr_em_have_innate_horror
         have_hopelessness = cbr_em_have_hopelessness have_symbol = cbr_em_have_symbol
+        eeex_live = eeex_live
       STR_VAR
         courage_resref = EVAL ~%courage_resref%~ hope_resref = EVAL ~%hope_resref%~
         fear_resref = EVAL ~%fear_resref%~ horror_resref = EVAL ~%horror_resref%~
         innate_horror_resref = EVAL ~%innate_horror_resref%~
         hopelessness_resref = EVAL ~%hopelessness_resref%~ symbol_resref = EVAL ~%symbol_resref%~
+      RET cbr_em_h_ok = hook_ok
     END
+    PATCH_IF cbr_em_h_ok = 0 BEGIN SET cbr_em_hooks_ok = 0 END
   BUT_ONLY
   END ELSE BEGIN PRINT ~CBR Emotion: %hope_resref%.SPL is absent; continuing.~ END
+  OUTER_SET cbr_em_live_active = (cbr_em_any_ben = 1 AND cbr_em_hooks_ok = 1) ? 1 : 0
   ACTION_IF (cbr_em_have_fear = 1) BEGIN
     COPY ~%resource_dir%/%fear_resref%.SPL~ ~%resource_dir%/%fear_resref%.SPL~
       LPF cbr_em_rebuild_adverse
@@ -748,6 +1335,72 @@ BEGIN
         STR_VAR positive_resref = EVAL ~%hope_resref%~
       END
     BUT_ONLY
+  END
+  ACTION_IF (eeex_live = 1) BEGIN
+    <<<<<<<< .../cbr-emotion-live.lua
+-- Component 301: live Challenge Mode Emotion Courage/Hope exclusivity (EEex).
+CBREMO = CBREMO or {}
+CBREMO.COURAGE_RES = "%courage_resref%"
+CBREMO.HOPE_RES = "%hope_resref%"
+CBREMO.HOOK_ACTIVE = (%cbr_em_live_active% == 1)
+
+local function _norm(s)
+    if type(s) ~= "string" then return "" end
+    local z = string.find(s, string.char(0), 1, true)
+    if z then s = string.sub(s, 1, z - 1) end
+    local a = 1
+    local b = #s
+    while a <= b and string.byte(s, a) <= 32 do a = a + 1 end
+    while b >= a and string.byte(s, b) <= 32 do b = b - 1 end
+    return string.upper(string.sub(s, a, b))
+end
+
+local function _isEnabled()
+    local chm = _G.CBRCHM
+    if type(chm) == "table" and type(chm.IsRuleActive) == "function" then
+        return chm.IsRuleActive("EmotionNoStack")
+    end
+    return true
+end
+
+function CBREMOEX(effect, target)
+    if not _isEnabled() then return end
+    if not effect or not target or type(_G.EEex_GameObject_ApplyEffect) ~= "function" then return end
+    local okAmt, amt = pcall(function() return tonumber(effect.m_effectAmount) end)
+    local other = ""
+    if okAmt and amt == 1 then
+        other = _norm(CBREMO.HOPE_RES)
+    elseif okAmt and amt == 2 then
+        other = _norm(CBREMO.COURAGE_RES)
+    else
+        local okSrc, src = pcall(function() return effect.m_sourceRes:get() end)
+        local nSrc = okSrc and _norm(src) or ""
+        if nSrc == _norm(CBREMO.COURAGE_RES) then
+            other = _norm(CBREMO.HOPE_RES)
+        elseif nSrc == _norm(CBREMO.HOPE_RES) then
+            other = _norm(CBREMO.COURAGE_RES)
+        end
+    end
+    if other == "" then return end
+    local okSrc, srcRes = pcall(function() return effect.m_sourceRes:get() end)
+    pcall(_G.EEex_GameObject_ApplyEffect, target, {
+        effectID = 321,
+        targetType = 1,
+        dwFlags = 2,
+        durationType = 1,
+        m_flags = 2,
+        noSave = 1,
+        immediateResolve = 1,
+        probabilityUpper = 100,
+        probabilityLower = 0,
+        res = other,
+        m_sourceRes = okSrc and tostring(srcRes or "") or "",
+    })
+end
+
+return CBREMO
+>>>>>>>>
+    COPY ~.../cbr-emotion-live.lua~ ~%resource_dir%/M_CBREMO.lua~ EVALUATE_BUFFER
   END
   ACTION_IF (process_scrolls = 1) BEGIN
     ACTION_BASH_FOR ~%resource_dir%~ ~.*\.ITM$~ BEGIN

@@ -164,13 +164,24 @@ END
 // Bounds-checked ITM/SPL table layout. Sets pu_ok, pu_absz, pu_ab, pu_nab, pu_fx.
 DEFINE_PATCH_MACRO cbr_pu_layout
 BEGIN
-  SET pu_absz=(item_mode ? 0x38 : 0x28)
-  PATCH_IF BUFFER_LENGTH>=3 BEGIN
-    READ_ASCII 0 format (3)
-    PATCH_IF ~%format%~ STR_EQ ~SPL~ BEGIN SET pu_absz=0x28 END
-    PATCH_IF ~%format%~ STR_EQ ~ITM~ BEGIN SET pu_absz=0x38 END
+  SET pu_absz = (item_mode ? 0x38 : 0x28)
+  SET pu_ab = 0 SET pu_nab = 0 SET pu_fx = 0 SET pu_ok = 0
+  PATCH_IF BUFFER_LENGTH >= 8 BEGIN
+    READ_ASCII 0 format4 (4)
+    PATCH_IF (~%SOURCE_EXT%~ STR_EQ ~ITM~) BEGIN
+      PATCH_IF (~%format4%~ STR_EQ ~ITM ~) BEGIN
+        SET pu_absz = 0x38
+        LPF cbr_pu_read_layout INT_VAR stride = pu_absz RET pu_ab = ab pu_nab = na pu_fx = fx pu_ok = readable END
+      END
+    END ELSE PATCH_IF (~%SOURCE_EXT%~ STR_EQ ~SPL~) BEGIN
+      PATCH_IF (~%format4%~ STR_EQ ~SPL ~) BEGIN
+        SET pu_absz = 0x28
+        LPF cbr_pu_read_layout INT_VAR stride = pu_absz RET pu_ab = ab pu_nab = na pu_fx = fx pu_ok = readable END
+      END
+    END ELSE PATCH_IF (item_mode AND (~%format4%~ STR_EQ ~ITM ~)) OR ((NOT item_mode) AND (~%format4%~ STR_EQ ~SPL ~)) BEGIN
+      LPF cbr_pu_read_layout INT_VAR stride = pu_absz RET pu_ab = ab pu_nab = na pu_fx = fx pu_ok = readable END
+    END
   END
-  LPF cbr_pu_read_layout INT_VAR stride=pu_absz RET pu_ab=ab pu_nab=na pu_fx=fx pu_ok=readable END
 END
 
 
@@ -219,7 +230,7 @@ BEGIN
   READ_LONG  (at + 0x2c) sp
   SET is_cos = VARIABLE_IS_SET $cbr_pu_cosmetic(~%op%~)
   SET is_marker = ((op = 282) OR (op = 328))
-  SET is_link = ((op = 146) OR (op = 148) OR (op = 326))
+  SET is_link = ((op = 146) OR (op = 148) OR (op = 326) OR (op = 333))
   SET is_timed = (((tm = 0) OR (tm = 3) OR (tm = 6) OR (tm = 10)) AND (du > 0))
   SET is_ctrl = 0
   PATCH_IF ((op = 321) OR (op = 324) OR (op = 318) OR (op = 206)) BEGIN
@@ -256,10 +267,24 @@ END
 // Facts of one gameplay effect (see cbr_pu_collect_slice).
 DEFINE_PATCH_MACRO cbr_pu_effect_facts
 BEGIN
-  PATCH_IF is_link AND follow_links AND NOT (~%res%~ STR_EQ ~~) BEGIN
-    PATCH_IF FILE_EXISTS_IN_GAME ~%res%.SPL~ BEGIN
-      PATCH_IF (INDEX (CASE_INSENSITIVE EXACT_MATCH ~ %res% ~ ~%f_links%~))<0 BEGIN SPRINT f_links ~%f_links%%res% ~ END
-    END ELSE BEGIN PATCH_PRINT ~Potion uniqueness: optional linked spell %res% is absent; this branch ends.~ END
+  SPRINT link_res ~%res%~
+  PATCH_IF is_link AND (op = 333) AND (~%link_res%~ STR_EQ ~~) AND (NOT (~%pu_own%~ STR_EQ ~~)) BEGIN
+    SET lk_len = STRING_LENGTH ~%pu_own%~
+    PATCH_IF lk_len > 7 BEGIN
+      SNPRINT 7 lk_pre ~%pu_own%~
+      SPRINT link_res ~%lk_pre%B~
+    END ELSE BEGIN
+      SPRINT link_res ~%pu_own%B~
+    END
+    TO_UPPER link_res
+  END
+  PATCH_IF is_link AND follow_links AND NOT (~%link_res%~ STR_EQ ~~) BEGIN
+    PATCH_IF FILE_EXISTS_IN_GAME ~%link_res%.SPL~ BEGIN
+      PATCH_IF (INDEX (CASE_INSENSITIVE EXACT_MATCH ~ %link_res% ~ ~%f_links%~))<0 BEGIN SPRINT f_links ~%f_links%%link_res% ~ END
+    END ELSE BEGIN
+      SET $cbr_pu_reserved_absent(~%link_res%~) = 1
+      PATCH_PRINT ~Potion uniqueness: optional linked spell %link_res% is absent; this branch ends.~
+    END
   END ELSE PATCH_IF is_timed BEGIN
     SET f_timed=1 PATCH_IF du>f_dur BEGIN SET f_dur=du END
     PATCH_IF op=18 BEGIN SET f_hp=1 SET f_rs=rs SET f_pw=pw SET f_rspw=2 END
@@ -283,6 +308,16 @@ DEFINE_PATCH_MACRO cbr_pu_collect_spell
 BEGIN
   LPM cbr_pu_reset_facts
   SPRINT pu_sig ~~
+  PATCH_IF pu_ok BEGIN
+    READ_SHORT 0x6e sp_eq_first
+    READ_SHORT 0x70 sp_eq_count
+    PATCH_IF sp_eq_count > 0 AND (pu_fx + (sp_eq_first + sp_eq_count) * 0x30) <= BUFFER_LENGTH BEGIN
+      SET fx_n = sp_eq_count
+      SET fx_base = pu_fx + sp_eq_first * 0x30
+      LPM cbr_pu_collect_slice
+      SPRINT pu_sig ~%pu_sig%G:%pu_sigab%|~
+    END
+  END
   FOR (pu_a = 0; pu_ok AND (pu_a < pu_nab); ++pu_a) BEGIN
     READ_SHORT (pu_ab + pu_a * 0x28 + 0x1e) fx_n
     READ_SHORT (pu_ab + pu_a * 0x28 + 0x20) pu_first
@@ -360,21 +395,28 @@ BEGIN
     END
     PATCH_IF item_mode BEGIN
       SET has_drink=0
+      SET first_actor_ab = 0 - 1
       FOR (pu_a=0;pu_a<pu_nab;++pu_a) BEGIN
         SPRINT ability $pu_ability(~%pu_a%~)
-        INNER_PATCH ~%ability%~ BEGIN READ_BYTE 0xc target PATCH_IF target=5 OR target=7 BEGIN SET has_drink=1 END END
+        INNER_PATCH ~%ability%~ BEGIN
+          READ_BYTE 0xc target
+          PATCH_IF target=5 OR target=7 BEGIN SET has_drink=1 END
+          ELSE PATCH_IF target=1 AND first_actor_ab < 0 BEGIN SET first_actor_ab = pu_a END
+        END
       END
-      PATCH_IF NOT has_drink BEGIN
-        SPRINT ability $pu_ability(~0~)
+      // Never synthesize a drink ability from point/area grenade abilities (target=4, e.g. POTN13.ITM).
+      // Convert the first living-actor dose ability (target=1) in place so no unguarded duplicate remains.
+      PATCH_IF NOT has_drink AND first_actor_ab >= 0 BEGIN
+        SPRINT ability $pu_ability(~%first_actor_ab%~)
         INNER_PATCH_SAVE ability ~%ability%~ BEGIN WRITE_BYTE 0 3 WRITE_BYTE 0xc 5 END
-        SPRINT $pu_ability(~%pu_nab%~) ~%ability%~ SPRINT $pu_slice(~%pu_nab%~) $pu_slice(~0~) SET pu_nab+=1
+        SPRINT $pu_ability(~%first_actor_ab%~) ~%ability%~
       END
     END
     SPRINT pu_tail ~~ PATCH_IF pu_end<BUFFER_LENGTH BEGIN READ_ASCII pu_end pu_tail (BUFFER_LENGTH - pu_end) END
     FOR (pu_a=0;pu_a<pu_nab;++pu_a) BEGIN
       SPRINT ability $pu_ability(~%pu_a%~) SPRINT input $pu_slice(~%pu_a%~) SPRINT result ~~
       INNER_PATCH ~%ability%~ BEGIN READ_BYTE 0xc ability_target END
-      PATCH_IF NOT item_mode OR ability_target=5 OR ability_target=7 BEGIN
+      PATCH_IF NOT item_mode OR ability_target=5 OR ability_target=7 OR ability_target=1 BEGIN
         PATCH_IF pu_mode=2 BEGIN
           // No state is available. Retire this family's published state even
           // if its guard was removed, while preserving native wards and peers.
@@ -446,12 +488,20 @@ BEGIN
             SPRINT result ~%result%%record%~
           END ELSE BEGIN
             SPRINT result ~%before%~
-            PHP_EACH cbr_pu_refs AS candidate => ignored BEGIN
-              INNER_PATCH_SAVE record ~................................................~ BEGIN
-                FOR (j=0;j<0x30;++j) BEGIN WRITE_BYTE j 0 END
-                WRITE_SHORT 0 321 WRITE_BYTE 2 1 WRITE_LONG 8 2 WRITE_BYTE 0xc 1 WRITE_BYTE 0xd 2 WRITE_BYTE 0x12 100 WRITE_ASCIIE 0x14 ~%candidate%~ #8
+            SET ref_paths = 2
+            PATCH_IF item_mode AND ability_target = 1 BEGIN
+              SET ref_paths = (paths != 0) ? paths : 4
+            END
+            FOR (tg=1;tg<10;++tg) BEGIN
+              PATCH_IF (ref_paths BAND (1 BLSL tg))!=0 BEGIN
+                PHP_EACH cbr_pu_refs AS candidate => ignored BEGIN
+                  INNER_PATCH_SAVE record ~................................................~ BEGIN
+                    FOR (j=0;j<0x30;++j) BEGIN WRITE_BYTE j 0 END
+                    WRITE_SHORT 0 321 WRITE_BYTE 2 tg WRITE_LONG 8 2 WRITE_BYTE 0xc 1 WRITE_BYTE 0xd 2 WRITE_BYTE 0x12 100 WRITE_ASCIIE 0x14 ~%candidate%~ #8
+                  END
+                  SPRINT result ~%result%%record%~
+                END
               END
-              SPRINT result ~%result%%record%~
             END
             SPRINT result ~%result%%payload%~
           END
@@ -630,6 +680,507 @@ BEGIN
   ACTION_CLEAR_ARRAY cbr_pu_potion
   ACTION_CLEAR_ARRAY cbr_pu_scroll
   ACTION_CLEAR_ARRAY cbr_pu_need_spl
+  ACTION_CLEAR_ARRAY cbr_pu_reserved_absent
+  ACTION_CLEAR_ARRAY cbr_pu_reserve_scan
+  ACTION_CLEAR_ARRAY cbr_pu_reserve_seen
+  ACTION_CLEAR_ARRAY cbr_pu_ext_ref
+  ACTION_CLEAR_ARRAY cbr_pu_prev_clones
+  ACTION_CLEAR_ARRAY cbr_pu_lua_seen
+  ACTION_CLEAR_ARRAY cbr_pu_clone_lua_seen
+  OUTER_SPRINT pu_genius_clone_list ~~
+  ACTION_IF FILE_EXISTS_IN_GAME ~M_CBRPGU.lua~ BEGIN
+    COPY_EXISTING - ~M_CBRPGU.lua~ ~override~
+      PATCH_IF BUFFER_LENGTH > 0 BEGIN
+        READ_ASCII 0 pu_prev_lua (BUFFER_LENGTH)
+        // Parse active top-level CBRPGU.CLONES sequentially (comments, long-bracket strings,
+        // local/nested tables, and subsequent CBRPGU / CBRPGU.CLONES reassignments handled).
+        SET pu_li = 0
+        SET pu_llen = BUFFER_LENGTH
+        SET pu_in_clones = 0
+        SET pu_cl_stage = 0
+        SET pu_brace_depth = 0
+        SET pu_prev_local = 0
+        SET pu_prev_dot = 0
+        SET pu_prev_colon = 0
+        SET pu_cbr_is_local = 0
+        SET pu_scope_depth = 0
+        SET pu_shadow_depth = (0 - 1)
+        SET pu_in_local_decl = 0
+        SET pu_local_expect_name = 0
+        SET pu_local_decl_brace = 0
+        SET pu_after_local_fn = 0
+        SET pu_in_for_hdr = 0
+        SET pu_for_shadows_cbr = 0
+        SET pu_after_anon_fn = 0
+        SET pu_in_fn_params = 0
+        SET pu_fn_param_brace = 0
+        SET pu_cl_bdepth = 0
+        SET pu_cl_bkey = 0
+        SET pu_cl_elem_bdepth = 0
+        SET pu_paren_depth = 0
+        SET pu_pending_clear = 0
+        SET pu_prev_relop = 0
+        SPRINT pu_active_clones ~~
+        WHILE pu_li < pu_llen BEGIN
+          READ_BYTE pu_li pu_lb
+          PATCH_IF pu_cl_elem_bdepth > 0 BEGIN
+            PATCH_IF pu_lb = 34 OR pu_lb = 39 BEGIN
+              SET pu_q = pu_lb
+              SET pu_li += 1
+              SET pu_inq = 1
+              WHILE pu_li < pu_llen AND pu_inq = 1 BEGIN
+                READ_BYTE pu_li pu_cb
+                PATCH_IF pu_cb = 92 AND (pu_li + 1) < pu_llen BEGIN SET pu_li += 2 END
+                ELSE PATCH_IF pu_cb = pu_q BEGIN SET pu_inq = 0 SET pu_li += 1 END
+                ELSE BEGIN SET pu_li += 1 END
+              END
+            END ELSE PATCH_IF pu_lb = 91 BEGIN
+              SET pu_cl_elem_bdepth += 1
+              SET pu_li += 1
+            END ELSE PATCH_IF pu_lb = 93 BEGIN
+              SET pu_cl_elem_bdepth -= 1
+              PATCH_IF pu_cl_elem_bdepth = 0 BEGIN
+                SET pu_cl_stage = 7
+              END
+              SET pu_li += 1
+            END ELSE BEGIN
+              SET pu_li += 1
+            END
+          END ELSE PATCH_IF pu_cl_bdepth > 0 BEGIN
+            PATCH_IF pu_lb = 32 OR pu_lb = 9 OR pu_lb = 10 OR pu_lb = 13 BEGIN
+              SET pu_li += 1
+            END ELSE PATCH_IF pu_lb = 34 OR pu_lb = 39 BEGIN
+              SET pu_q = pu_lb
+              SET pu_qs = pu_li + 1
+              SET pu_li += 1
+              SET pu_inq = 1
+              SET pu_had_esc = 0
+              WHILE pu_li < pu_llen AND pu_inq = 1 BEGIN
+                READ_BYTE pu_li pu_cb
+                PATCH_IF pu_cb = 92 AND (pu_li + 1) < pu_llen BEGIN
+                  SET pu_had_esc = 1
+                  SET pu_li += 2
+                END ELSE PATCH_IF pu_cb = pu_q BEGIN
+                  SET pu_qe = pu_li
+                  SET pu_inq = 0
+                  SET pu_li += 1
+                END ELSE BEGIN
+                  SET pu_li += 1
+                END
+              END
+              PATCH_IF pu_cl_bdepth = 1 AND pu_cl_bkey = 0 AND pu_inq = 0 AND pu_had_esc = 0 AND (pu_qe - pu_qs) = 6 BEGIN
+                READ_ASCII pu_qs pu_kstr (6)
+                PATCH_IF ~%pu_kstr%~ STRING_EQUAL ~CLONES~ BEGIN
+                  SET pu_cl_bkey = 1
+                END ELSE BEGIN
+                  SET pu_cl_bkey = 2
+                END
+              END ELSE BEGIN
+                SET pu_cl_bkey = 2
+              END
+            END ELSE PATCH_IF pu_lb = 91 BEGIN
+              SET pu_cl_bdepth += 1
+              SET pu_cl_bkey = 2
+              SET pu_li += 1
+            END ELSE PATCH_IF pu_lb = 93 BEGIN
+              SET pu_cl_bdepth -= 1
+              PATCH_IF pu_cl_bdepth = 0 BEGIN
+                PATCH_IF pu_cl_bkey = 1 BEGIN
+                  SET pu_cl_stage = 3
+                END ELSE BEGIN
+                  SET pu_cl_stage = 6
+                END
+                SET pu_cl_bkey = 0
+              END
+              SET pu_li += 1
+            END ELSE BEGIN
+              SET pu_cl_bkey = 2
+              SET pu_li += 1
+            END
+          END ELSE PATCH_IF pu_lb = 45 AND (pu_li + 1) < pu_llen BEGIN
+            READ_BYTE (pu_li + 1) pu_lb2
+            PATCH_IF pu_lb2 = 45 BEGIN
+              SET pu_li += 2
+              SET pu_is_lc = 0
+              PATCH_IF pu_li < pu_llen BEGIN
+                READ_BYTE pu_li pu_lb3
+                PATCH_IF pu_lb3 = 91 BEGIN
+                  SET pu_eq = 0
+                  SET pu_j = pu_li + 1
+                  WHILE pu_j < pu_llen BEGIN
+                    READ_BYTE pu_j pu_eb
+                    PATCH_IF pu_eb = 61 BEGIN SET pu_eq += 1 SET pu_j += 1 END ELSE BEGIN SET pu_j = pu_llen + 1 END
+                  END
+                  PATCH_IF (pu_li + 1 + pu_eq) < pu_llen BEGIN
+                    READ_BYTE (pu_li + 1 + pu_eq) pu_ob
+                    PATCH_IF pu_ob = 91 BEGIN
+                      SET pu_is_lc = 1
+                      SET pu_li += pu_eq + 2
+                      SET pu_cl = 0
+                      WHILE pu_li < pu_llen AND pu_cl = 0 BEGIN
+                        READ_BYTE pu_li pu_cb
+                        PATCH_IF pu_cb = 93 AND (pu_li + 1 + pu_eq) < pu_llen BEGIN
+                          SET pu_meq = 1
+                          FOR (pu_k = 0; pu_k < pu_eq; ++pu_k) BEGIN
+                            READ_BYTE (pu_li + 1 + pu_k) pu_kb
+                            PATCH_IF pu_kb != 61 BEGIN SET pu_meq = 0 END
+                          END
+                          READ_BYTE (pu_li + 1 + pu_eq) pu_edb
+                          PATCH_IF pu_meq = 1 AND pu_edb = 93 BEGIN
+                            SET pu_cl = 1
+                            SET pu_li += pu_eq + 2
+                          END ELSE BEGIN SET pu_li += 1 END
+                        END ELSE BEGIN SET pu_li += 1 END
+                      END
+                    END
+                  END
+                END
+              END
+              PATCH_IF pu_is_lc = 0 BEGIN
+                SET pu_ln_on = 1
+                WHILE pu_li < pu_llen AND pu_ln_on = 1 BEGIN
+                  READ_BYTE pu_li pu_cb
+                  SET pu_li += 1
+                  PATCH_IF pu_cb = 10 OR pu_cb = 13 BEGIN SET pu_ln_on = 0 END
+                END
+              END
+            END ELSE BEGIN
+              SET pu_cl_stage = 0
+              SET pu_prev_local = 0
+              SET pu_prev_dot = 0
+              SET pu_prev_colon = 0
+              SET pu_cbr_is_local = 0
+              SET pu_li += 1
+            END
+          END ELSE PATCH_IF pu_lb = 34 OR pu_lb = 39 BEGIN
+            SET pu_q = pu_lb
+            SET pu_qs = pu_li + 1
+            SET pu_li += 1
+            SET pu_inq = 1
+            SET pu_had_esc = 0
+            WHILE pu_li < pu_llen AND pu_inq = 1 BEGIN
+              READ_BYTE pu_li pu_cb
+              PATCH_IF pu_cb = 92 AND (pu_li + 1) < pu_llen BEGIN
+                SET pu_had_esc = 1
+                SET pu_li += 2
+              END ELSE PATCH_IF pu_cb = pu_q BEGIN
+                SET pu_qe = pu_li
+                SET pu_inq = 0
+                SET pu_li += 1
+              END ELSE BEGIN
+                SET pu_li += 1
+              END
+            END
+            PATCH_IF pu_in_clones = 1 AND pu_brace_depth = 1 AND pu_inq = 0 AND pu_had_esc = 0 AND (pu_qe - pu_qs) = 8 BEGIN
+              READ_ASCII pu_qs pu_cand (8)
+              TO_UPPER pu_cand
+              PATCH_IF (~%pu_cand%~ STRING_MATCHES_REGEXP ~^CBRPG[0-9A-Z][0-9A-Z][0-9A-Z]$~) = 0 BEGIN
+                SPRINT pu_active_clones ~%pu_active_clones%%pu_cand% ~
+              END
+            END
+            SET pu_cl_stage = 0
+            SET pu_prev_local = 0
+            SET pu_prev_dot = 0
+            SET pu_prev_colon = 0
+            SET pu_cbr_is_local = 0
+          END ELSE PATCH_IF pu_lb = 91 BEGIN
+            SET pu_eq = 0
+            SET pu_j = pu_li + 1
+            WHILE pu_j < pu_llen BEGIN
+              READ_BYTE pu_j pu_eb
+              PATCH_IF pu_eb = 61 BEGIN SET pu_eq += 1 SET pu_j += 1 END ELSE BEGIN SET pu_j = pu_llen + 1 END
+            END
+            SET pu_is_ls = 0
+            PATCH_IF (pu_li + 1 + pu_eq) < pu_llen BEGIN
+              READ_BYTE (pu_li + 1 + pu_eq) pu_ob
+              PATCH_IF pu_ob = 91 BEGIN
+                SET pu_is_ls = 1
+                SET pu_li += pu_eq + 2
+                SET pu_cl = 0
+                WHILE pu_li < pu_llen AND pu_cl = 0 BEGIN
+                  READ_BYTE pu_li pu_cb
+                  PATCH_IF pu_cb = 93 AND (pu_li + 1 + pu_eq) < pu_llen BEGIN
+                    SET pu_meq = 1
+                    FOR (pu_k = 0; pu_k < pu_eq; ++pu_k) BEGIN
+                      READ_BYTE (pu_li + 1 + pu_k) pu_kb
+                      PATCH_IF pu_kb != 61 BEGIN SET pu_meq = 0 END
+                    END
+                    READ_BYTE (pu_li + 1 + pu_eq) pu_edb
+                    PATCH_IF pu_meq = 1 AND pu_edb = 93 BEGIN
+                      SET pu_cl = 1
+                      SET pu_li += pu_eq + 2
+                    END ELSE BEGIN SET pu_li += 1 END
+                  END ELSE BEGIN SET pu_li += 1 END
+                END
+              END
+            END
+            PATCH_IF pu_is_ls = 0 BEGIN
+              PATCH_IF pu_in_clones = 0 AND pu_brace_depth = 0 AND pu_shadow_depth < 0 AND pu_cl_stage = 1 AND pu_cbr_is_local = 0 BEGIN
+                SET pu_cl_bdepth = 1
+                SET pu_cl_bkey = 0
+              END ELSE PATCH_IF pu_in_clones = 0 AND pu_shadow_depth < 0 AND (pu_cl_stage = 3 OR pu_cl_stage = 6) BEGIN
+                SET pu_cl_elem_bdepth = 1
+              END
+              SET pu_li += 1
+            END
+            SET pu_cl_stage = 0
+            SET pu_prev_local = 0
+            SET pu_prev_dot = 0
+            SET pu_prev_colon = 0
+            SET pu_cbr_is_local = 0
+            SET pu_prev_relop = 0
+          END ELSE PATCH_IF (pu_lb >= 65 AND pu_lb <= 90) OR (pu_lb >= 97 AND pu_lb <= 122) OR pu_lb = 95 BEGIN
+            SET pu_id_s = pu_li
+            SET pu_li += 1
+            WHILE pu_li < pu_llen BEGIN
+              READ_BYTE pu_li pu_ib
+              PATCH_IF (pu_ib >= 65 AND pu_ib <= 90) OR (pu_ib >= 97 AND pu_ib <= 122)
+                    OR (pu_ib >= 48 AND pu_ib <= 57) OR pu_ib = 95 BEGIN
+                SET pu_li += 1
+              END ELSE BEGIN
+                SET pu_id_e = pu_li
+                SET pu_li = pu_llen + 1
+              END
+            END
+            PATCH_IF pu_li > pu_llen BEGIN SET pu_li = pu_id_e END
+            SET pu_id_l = pu_li - pu_id_s
+            READ_ASCII pu_id_s pu_id_tok (pu_id_l)
+            PATCH_IF pu_in_clones = 0 BEGIN
+              PATCH_IF pu_prev_dot = 0 AND pu_prev_colon = 0 BEGIN
+                PATCH_IF pu_after_local_fn = 1 BEGIN
+                  PATCH_IF (~%pu_id_tok%~ STRING_EQUAL ~CBRPGU~) AND pu_shadow_depth < 0 BEGIN
+                    SET pu_shadow_depth = pu_scope_depth
+                  END
+                  SET pu_scope_depth += 1
+                  SET pu_after_local_fn = 0
+                  SET pu_after_anon_fn = 1
+                  SET pu_cl_stage = 0
+                  SET pu_cbr_is_local = 0
+                END ELSE PATCH_IF pu_in_fn_params = 1 AND pu_brace_depth = pu_fn_param_brace BEGIN
+                  PATCH_IF (~%pu_id_tok%~ STRING_EQUAL ~CBRPGU~) AND pu_shadow_depth < 0 BEGIN
+                    SET pu_shadow_depth = pu_scope_depth
+                  END
+                  SET pu_cl_stage = 0
+                  SET pu_cbr_is_local = 0
+                END ELSE PATCH_IF (~%pu_id_tok%~ STRING_EQUAL ~local~) BEGIN
+                  SET pu_in_local_decl = 1
+                  SET pu_local_expect_name = 1
+                  SET pu_local_decl_brace = pu_brace_depth
+                  SET pu_cl_stage = 0
+                  SET pu_cbr_is_local = 0
+                END ELSE PATCH_IF (~%pu_id_tok%~ STRING_EQUAL ~function~) BEGIN
+                  PATCH_IF pu_in_local_decl = 1 AND pu_local_expect_name = 1 BEGIN
+                    SET pu_after_local_fn = 1
+                    SET pu_in_local_decl = 0
+                    SET pu_local_expect_name = 0
+                  END ELSE BEGIN
+                    SET pu_scope_depth += 1
+                    SET pu_after_anon_fn = 1
+                  END
+                  SET pu_cl_stage = 0
+                  SET pu_cbr_is_local = 0
+                END ELSE PATCH_IF (~%pu_id_tok%~ STRING_EQUAL ~for~) BEGIN
+                  SET pu_in_for_hdr = 1
+                  SET pu_for_shadows_cbr = 0
+                  SET pu_in_local_decl = 0
+                  SET pu_local_expect_name = 0
+                  SET pu_cl_stage = 0
+                  SET pu_cbr_is_local = 0
+                END ELSE PATCH_IF (~%pu_id_tok%~ STRING_EQUAL ~do~) OR (~%pu_id_tok%~ STRING_EQUAL ~then~) OR (~%pu_id_tok%~ STRING_EQUAL ~repeat~) BEGIN
+                  SET pu_scope_depth += 1
+                  PATCH_IF (~%pu_id_tok%~ STRING_EQUAL ~do~) AND pu_in_for_hdr = 1 BEGIN
+                    PATCH_IF pu_for_shadows_cbr = 1 AND pu_shadow_depth < 0 BEGIN
+                      SET pu_shadow_depth = pu_scope_depth
+                    END
+                    SET pu_in_for_hdr = 0
+                    SET pu_for_shadows_cbr = 0
+                  END
+                  SET pu_in_local_decl = 0
+                  SET pu_local_expect_name = 0
+                  SET pu_cl_stage = 0
+                  SET pu_cbr_is_local = 0
+                END ELSE PATCH_IF (~%pu_id_tok%~ STRING_EQUAL ~elseif~) BEGIN
+                  PATCH_IF pu_shadow_depth >= pu_scope_depth BEGIN SET pu_shadow_depth = (0 - 1) END
+                  PATCH_IF pu_scope_depth > 0 BEGIN SET pu_scope_depth -= 1 END
+                  SET pu_in_local_decl = 0
+                  SET pu_local_expect_name = 0
+                  SET pu_cl_stage = 0
+                  SET pu_cbr_is_local = 0
+                END ELSE PATCH_IF (~%pu_id_tok%~ STRING_EQUAL ~else~) BEGIN
+                  PATCH_IF pu_shadow_depth >= pu_scope_depth BEGIN SET pu_shadow_depth = (0 - 1) END
+                  SET pu_in_local_decl = 0
+                  SET pu_local_expect_name = 0
+                  SET pu_cl_stage = 0
+                  SET pu_cbr_is_local = 0
+                END ELSE PATCH_IF (~%pu_id_tok%~ STRING_EQUAL ~end~) OR (~%pu_id_tok%~ STRING_EQUAL ~until~) BEGIN
+                  PATCH_IF pu_shadow_depth >= pu_scope_depth BEGIN SET pu_shadow_depth = (0 - 1) END
+                  PATCH_IF pu_scope_depth > 0 BEGIN SET pu_scope_depth -= 1 END
+                  SET pu_in_local_decl = 0
+                  SET pu_local_expect_name = 0
+                  SET pu_cl_stage = 0
+                  SET pu_cbr_is_local = 0
+                END ELSE PATCH_IF pu_in_for_hdr = 1 AND (~%pu_id_tok%~ STRING_EQUAL ~CBRPGU~) BEGIN
+                  SET pu_for_shadows_cbr = 1
+                  SET pu_cl_stage = 0
+                  SET pu_cbr_is_local = 0
+                END ELSE PATCH_IF pu_in_local_decl = 1 AND pu_brace_depth = pu_local_decl_brace AND pu_local_expect_name = 1 BEGIN
+                  PATCH_IF (~%pu_id_tok%~ STRING_EQUAL ~CBRPGU~) AND pu_shadow_depth < 0 BEGIN
+                    SET pu_shadow_depth = pu_scope_depth
+                  END
+                  SET pu_local_expect_name = 0
+                  SET pu_cl_stage = 0
+                  SET pu_cbr_is_local = 1
+                END ELSE BEGIN
+                  SET pu_in_local_decl = 0
+                  SET pu_local_expect_name = 0
+                  PATCH_IF pu_brace_depth = 0 AND pu_shadow_depth < 0 AND pu_prev_local = 0 AND (~%pu_id_tok%~ STRING_EQUAL ~CBRPGU~) BEGIN
+                    SET pu_cl_stage = 1
+                    SET pu_cbr_is_local = 0
+                  END ELSE BEGIN
+                    SET pu_cl_stage = 0
+                    SET pu_cbr_is_local = 0
+                  END
+                END
+              END ELSE BEGIN
+                SET pu_in_local_decl = 0
+                SET pu_local_expect_name = 0
+                PATCH_IF pu_brace_depth = 0 AND pu_shadow_depth < 0 AND pu_prev_dot = 1 AND pu_prev_colon = 0 AND pu_cl_stage = 2 AND pu_cbr_is_local = 0 AND (~%pu_id_tok%~ STRING_EQUAL ~CLONES~) BEGIN
+                  PATCH_IF pu_paren_depth > 0 BEGIN
+                    SPRINT pu_active_clones ~~
+                    SET pu_cl_stage = 0
+                  END ELSE BEGIN
+                    SET pu_cl_stage = 3
+                  END
+                END ELSE BEGIN
+                  SET pu_cl_stage = 0
+                  SET pu_cbr_is_local = 0
+                END
+              END
+              SET pu_prev_local = (pu_prev_dot = 0 AND pu_prev_colon = 0 AND (~%pu_id_tok%~ STRING_EQUAL ~local~)) ? 1 : 0
+            END ELSE BEGIN
+              SET pu_prev_local = 0
+              SET pu_cbr_is_local = 0
+            END
+            SET pu_prev_dot = 0
+            SET pu_prev_colon = 0
+            SET pu_prev_relop = 0
+          END ELSE BEGIN
+            PATCH_IF pu_lb = 32 OR pu_lb = 9 OR pu_lb = 10 OR pu_lb = 13 BEGIN
+              // Keep state across whitespace.
+            END ELSE PATCH_IF pu_lb = 123 BEGIN
+              SET pu_brace_depth += 1
+              PATCH_IF pu_cl_stage = 4 AND pu_scope_depth = 0 AND pu_brace_depth = 1 BEGIN
+                SET pu_in_clones = 1
+              END
+              SET pu_cl_stage = 0
+              SET pu_prev_local = 0
+              SET pu_prev_dot = 0
+              SET pu_prev_colon = 0
+              SET pu_cbr_is_local = 0
+              SET pu_prev_relop = 0
+            END ELSE PATCH_IF pu_lb = 125 BEGIN
+              PATCH_IF pu_in_clones = 1 AND pu_brace_depth = 1 BEGIN
+                SET pu_in_clones = 0
+              END
+              PATCH_IF pu_brace_depth > 0 BEGIN
+                SET pu_brace_depth -= 1
+              END
+              SET pu_cl_stage = 0
+              SET pu_prev_local = 0
+              SET pu_prev_dot = 0
+              SET pu_prev_colon = 0
+              SET pu_cbr_is_local = 0
+              SET pu_prev_relop = 0
+            END ELSE PATCH_IF pu_in_clones = 0 AND pu_lb = 46 BEGIN
+              SET pu_prev_dot = 1
+              SET pu_prev_colon = 0
+              SET pu_prev_local = 0
+              SET pu_prev_relop = 0
+              PATCH_IF pu_cl_stage = 1 BEGIN SET pu_cl_stage = 2 END ELSE BEGIN SET pu_cl_stage = 0 END
+            END ELSE PATCH_IF pu_in_clones = 0 AND pu_lb = 58 BEGIN
+              SET pu_prev_colon = 1
+              SET pu_prev_dot = 0
+              SET pu_prev_local = 0
+              SET pu_prev_relop = 0
+              SET pu_cl_stage = 0
+            END ELSE PATCH_IF pu_in_clones = 0 AND pu_lb = 61 BEGIN
+              SET pu_next_eq = 0
+              PATCH_IF (pu_li + 1) < pu_llen BEGIN
+                READ_BYTE (pu_li + 1) pu_nb
+                PATCH_IF pu_nb = 61 BEGIN SET pu_next_eq = 1 END
+              END
+              PATCH_IF pu_next_eq = 1 BEGIN
+                SET pu_cl_stage = 0
+                SET pu_pending_clear = 0
+                SET pu_li += 1
+              END ELSE PATCH_IF pu_prev_relop = 1 BEGIN
+                SET pu_cl_stage = 0
+                SET pu_pending_clear = 0
+              END ELSE PATCH_IF pu_brace_depth = 0 AND pu_shadow_depth < 0 AND (pu_pending_clear = 1 OR pu_cl_stage = 1 OR pu_cl_stage = 6 OR pu_cl_stage = 7) BEGIN
+                SPRINT pu_active_clones ~~
+                SET pu_cl_stage = 0
+                SET pu_pending_clear = 0
+              END ELSE PATCH_IF pu_brace_depth = 0 AND pu_shadow_depth < 0 AND pu_cl_stage = 3 BEGIN
+                SPRINT pu_active_clones ~~
+                PATCH_IF pu_scope_depth = 0 BEGIN
+                  SET pu_cl_stage = 4
+                END ELSE BEGIN
+                  SET pu_cl_stage = 0
+                END
+                SET pu_pending_clear = 0
+              END ELSE BEGIN
+                SET pu_cl_stage = 0
+                SET pu_pending_clear = 0
+              END
+              SET pu_in_local_decl = 0
+              SET pu_local_expect_name = 0
+              SET pu_prev_dot = 0
+              SET pu_prev_colon = 0
+              SET pu_prev_local = 0
+              SET pu_cbr_is_local = 0
+              SET pu_prev_relop = 0
+            END ELSE BEGIN
+              PATCH_IF pu_in_clones = 0 AND pu_lb = 40 BEGIN
+                SET pu_paren_depth += 1
+              END ELSE PATCH_IF pu_in_clones = 0 AND pu_lb = 41 AND pu_paren_depth > 0 BEGIN
+                SET pu_paren_depth -= 1
+              END
+              PATCH_IF pu_in_clones = 0 AND pu_lb = 44 AND pu_brace_depth = 0 AND pu_shadow_depth < 0 AND (pu_cl_stage = 1 OR pu_cl_stage = 3 OR pu_cl_stage = 6 OR pu_cl_stage = 7) BEGIN
+                SET pu_pending_clear = 1
+              END ELSE PATCH_IF pu_in_clones = 0 AND pu_lb = 59 BEGIN
+                SET pu_pending_clear = 0
+              END
+              PATCH_IF pu_in_clones = 0 AND pu_lb = 44 AND pu_in_local_decl = 1 AND pu_brace_depth = pu_local_decl_brace BEGIN
+                SET pu_local_expect_name = 1
+              END ELSE PATCH_IF pu_in_clones = 0 AND pu_lb = 40 AND pu_after_anon_fn = 1 BEGIN
+                SET pu_after_anon_fn = 0
+                SET pu_in_fn_params = 1
+                SET pu_fn_param_brace = pu_brace_depth
+              END ELSE PATCH_IF pu_in_clones = 0 AND pu_lb = 41 AND pu_in_fn_params = 1 AND pu_brace_depth = pu_fn_param_brace BEGIN
+                SET pu_in_fn_params = 0
+              END ELSE PATCH_IF pu_in_clones = 0 AND pu_lb != 44 AND pu_lb != 40 AND pu_lb != 41 BEGIN
+                SET pu_in_local_decl = 0
+                SET pu_local_expect_name = 0
+              END
+              SET pu_prev_relop = (pu_lb = 126 OR pu_lb = 60 OR pu_lb = 62) ? 1 : 0
+              SET pu_cl_stage = 0
+              SET pu_prev_dot = 0
+              SET pu_prev_colon = 0
+              SET pu_prev_local = 0
+              SET pu_cbr_is_local = 0
+            END
+            SET pu_li += 1
+          END
+        END
+        PATCH_IF (STRING_LENGTH ~%pu_active_clones%~) > 0 BEGIN
+          INNER_PATCH ~%pu_active_clones%~ BEGIN
+            REPLACE_EVALUATE ~\([^ ]+\)~ BEGIN
+              SET $cbr_pu_prev_clones(~%MATCH1%~) = 1
+            END ~%MATCH0%~
+          END
+        END
+      END
+  END
 
   // Explicit upstream copy identities, including Gallant's named copies.
   ACTION_IF heroism BEGIN
@@ -648,10 +1199,34 @@ BEGIN
     END
     SPRINT pu_res ~%SOURCE_RES%~ TO_UPPER pu_res
     SET known_potion=(~%pu_res%~ STRING_MATCHES_REGEXP ~\(POTN[0-9]+\|DW#PTN[0-9]+\)~)=0
-    PATCH_IF pu_ok AND (pu_cat=9 OR known_potion) BEGIN SET $cbr_pu_potion(~%pu_res%~)=cbr_pu_gen END
-    PATCH_IF ((pu_cat = 9) OR known_potion OR (heroism AND (pu_cat = 11))) BEGIN
-      SPRINT pu_res ~%SOURCE_RES%~
-      TO_UPPER pu_res
+    PATCH_IF (pu_ok AND (pu_absz = 0x38)) AND (pu_cat=9 OR known_potion) BEGIN SET $cbr_pu_potion(~%pu_res%~)=cbr_pu_gen END
+    PATCH_IF (pu_ok AND (pu_absz = 0x38)) BEGIN
+      // Protect all spells referenced by equipped effects on every item category.
+      READ_SHORT 0x6e pu_eq_f
+      READ_SHORT 0x70 pu_eq_n
+      FOR (pu_i = 0; pu_i < pu_eq_n; ++pu_i) BEGIN
+        READ_SHORT (pu_fx + (pu_eq_f + pu_i) * 0x30) pu_op
+        READ_ASCII (pu_fx + (pu_eq_f + pu_i) * 0x30 + 0x14) res (8) NULL
+        TO_UPPER res
+        PATCH_IF ((pu_op = 146) OR (pu_op = 147) OR (pu_op = 148) OR (pu_op = 171) OR (pu_op = 172)
+               OR (pu_op = 206) OR (pu_op = 232) OR (pu_op = 251) OR (pu_op = 252) OR (pu_op = 266)
+               OR (pu_op = 318) OR (pu_op = 321) OR (pu_op = 324) OR (pu_op = 326) OR (pu_op = 333)
+               OR (pu_op = 335) OR (pu_op = 340)) BEGIN
+          PATCH_IF pu_op = 333 AND (~%res%~ STR_EQ ~~) BEGIN
+            SET pu_rlen = STRING_LENGTH ~%pu_res%~
+            PATCH_IF pu_rlen > 7 BEGIN SNPRINT 7 pu_rpre ~%pu_res%~ SPRINT res ~%pu_rpre%B~ END ELSE BEGIN SPRINT res ~%pu_res%B~ END
+            TO_UPPER res
+          END
+          PATCH_IF NOT (~%res%~ STR_EQ ~~) BEGIN
+            SET $cbr_pu_ext_ref(~%res%~) = 1
+            PATCH_IF FILE_EXISTS_IN_GAME ~%res%.SPL~ BEGIN
+              SET $cbr_pu_reserve_scan(~%res%~) = 1
+            END ELSE BEGIN
+              SET $cbr_pu_reserved_absent(~%res%~) = 1
+            END
+          END
+        END
+      END
       FOR (pu_a = 0; pu_a < pu_nab; ++pu_a) BEGIN
         READ_BYTE  (pu_ab + pu_a * 0x38 + 0x0c) pu_at
         READ_SHORT (pu_ab + pu_a * 0x38 + 0x1e) pu_n
@@ -659,14 +1234,33 @@ BEGIN
         PATCH_IF ((pu_cat = 9) AND ((pu_at = 5) OR (pu_at = 7))) BEGIN
           SET $cbr_pu_potion(~%pu_res%~) = cbr_pu_gen
         END
-        PATCH_IF (pu_cat = 11) BEGIN
+        // Protect spells referenced by abilities on every non-potion item (including scrolls even when heroism=0).
+        PATCH_IF (NOT (pu_cat = 9 OR known_potion)) BEGIN
           FOR (pu_i = 0; pu_i < pu_n; ++pu_i) BEGIN
             READ_SHORT (pu_fx + (pu_f + pu_i) * 0x30) pu_op
             READ_ASCII (pu_fx + (pu_f + pu_i) * 0x30 + 0x14) res (8) NULL
             TO_UPPER res
-            PATCH_IF ((pu_op = 146) OR (pu_op = 147) OR (pu_op = 148)) BEGIN
-              LPM cbr_pu_is_family
-              PATCH_IF pu_member BEGIN SPRINT $cbr_pu_scroll(~%pu_res%~) ~%res%~ END
+            PATCH_IF ((pu_op = 146) OR (pu_op = 147) OR (pu_op = 148) OR (pu_op = 171) OR (pu_op = 172)
+                   OR (pu_op = 206) OR (pu_op = 232) OR (pu_op = 251) OR (pu_op = 252) OR (pu_op = 266)
+                   OR (pu_op = 318) OR (pu_op = 321) OR (pu_op = 324) OR (pu_op = 326) OR (pu_op = 333)
+                   OR (pu_op = 335) OR (pu_op = 340)) BEGIN
+              PATCH_IF pu_op = 333 AND (~%res%~ STR_EQ ~~) BEGIN
+                SET pu_rlen = STRING_LENGTH ~%pu_res%~
+                PATCH_IF pu_rlen > 7 BEGIN SNPRINT 7 pu_rpre ~%pu_res%~ SPRINT res ~%pu_rpre%B~ END ELSE BEGIN SPRINT res ~%pu_res%B~ END
+                TO_UPPER res
+              END
+              PATCH_IF NOT (~%res%~ STR_EQ ~~) BEGIN
+                SET $cbr_pu_ext_ref(~%res%~) = 1
+                PATCH_IF FILE_EXISTS_IN_GAME ~%res%.SPL~ BEGIN
+                  SET $cbr_pu_reserve_scan(~%res%~) = 1
+                END ELSE BEGIN
+                  SET $cbr_pu_reserved_absent(~%res%~) = 1
+                END
+              END
+              PATCH_IF (heroism AND (pu_cat = 11) AND ((pu_op = 146) OR (pu_op = 147) OR (pu_op = 148))) BEGIN
+                LPM cbr_pu_is_family
+                PATCH_IF pu_member BEGIN SPRINT $cbr_pu_scroll(~%pu_res%~) ~%res%~ END
+              END
             END
           END
         END
@@ -683,14 +1277,85 @@ BEGIN
       LPM cbr_pu_reset_facts
       SPRINT pu_sig ~~
       SET check_paths = 1
-      FOR (pu_a = 0; pu_a < pu_nab; ++pu_a) BEGIN
-        READ_BYTE  (pu_ab + pu_a * 0x38 + 0x0c) pu_at
-        READ_SHORT (pu_ab + pu_a * 0x38 + 0x1e) fx_n
-        READ_SHORT (pu_ab + pu_a * 0x38 + 0x20) pu_first
-        PATCH_IF ((pu_at = 5) OR (pu_at = 7)) BEGIN
-          SET fx_base = pu_fx + pu_first * 0x30
-          LPM cbr_pu_collect_slice
-          SPRINT pu_sig ~%pu_sig%%pu_sigab%|~
+      SET found_drink_ab = 0
+      PATCH_IF (pu_ok AND (pu_absz = 0x38)) BEGIN
+        FOR (pu_a = 0; pu_a < pu_nab; ++pu_a) BEGIN
+          READ_BYTE  (pu_ab + pu_a * 0x38 + 0x0c) pu_at
+          READ_SHORT (pu_ab + pu_a * 0x38 + 0x1e) fx_n
+          READ_SHORT (pu_ab + pu_a * 0x38 + 0x20) pu_first
+          // Match dose-rewriting scope (target=5, 7, and living-actor target=1; never target=4 grenades; P2-16).
+          PATCH_IF ((pu_at = 5) OR (pu_at = 7) OR (pu_at = 1)) BEGIN
+            SET found_drink_ab = 1
+            SET fx_base = pu_fx + pu_first * 0x30
+            LPM cbr_pu_collect_slice
+            SPRINT pu_sig ~%pu_sig%%pu_sigab%|~
+          END ELSE BEGIN
+            // Still reserve absent link targets referenced by preserved non-drink abilities (e.g. target=4 grenades).
+            FOR (pu_ri = 0; pu_ri < fx_n; ++pu_ri) BEGIN
+              SET pu_roff = pu_fx + (pu_first + pu_ri) * 0x30
+              READ_SHORT pu_roff pu_rop
+              PATCH_IF (pu_rop = 146 OR pu_rop = 147 OR pu_rop = 148 OR pu_rop = 171 OR pu_rop = 172
+                     OR pu_rop = 206 OR pu_rop = 232 OR pu_rop = 251 OR pu_rop = 252 OR pu_rop = 266
+                     OR pu_rop = 318 OR pu_rop = 321 OR pu_rop = 324 OR pu_rop = 326 OR pu_rop = 333
+                     OR pu_rop = 335 OR pu_rop = 340) BEGIN
+                READ_ASCII (pu_roff + 0x14) pu_rres (8) NULL
+                TO_UPPER pu_rres
+                PATCH_IF pu_rop = 333 AND (~%pu_rres%~ STR_EQ ~~) BEGIN
+                  SET pu_rlen = STRING_LENGTH ~%pu_p%~
+                  PATCH_IF pu_rlen > 7 BEGIN
+                    SNPRINT 7 pu_rpre ~%pu_p%~
+                    SPRINT pu_rres ~%pu_rpre%B~
+                  END ELSE BEGIN
+                    SPRINT pu_rres ~%pu_p%B~
+                  END
+                  TO_UPPER pu_rres
+                END
+                PATCH_IF NOT (~%pu_rres%~ STR_EQ ~~) BEGIN
+                  PATCH_IF NOT FILE_EXISTS_IN_GAME ~%pu_rres%.SPL~ BEGIN
+                    SET $cbr_pu_reserved_absent(~%pu_rres%~) = 1
+                  END ELSE BEGIN
+                    SET $cbr_pu_reserve_scan(~%pu_rres%~) = 1
+                  END
+                END
+              END
+            END
+          END
+        END
+        // Also reserve link targets referenced by equipped effects on this item.
+        READ_SHORT 0x6e pu_eqf
+        READ_SHORT 0x70 pu_eqc
+        PATCH_IF pu_fx >= 0x72 AND pu_fx <= BUFFER_LENGTH BEGIN
+          SET pu_eq_max = (BUFFER_LENGTH - pu_fx) / 0x30
+          PATCH_IF pu_eqc > 0 AND pu_eqf >= 0 AND pu_eqf <= pu_eq_max AND pu_eqc <= (pu_eq_max - pu_eqf) BEGIN
+            FOR (pu_ri = 0; pu_ri < pu_eqc; ++pu_ri) BEGIN
+              SET pu_roff = pu_fx + (pu_eqf + pu_ri) * 0x30
+              READ_SHORT pu_roff pu_rop
+              PATCH_IF (pu_rop = 146 OR pu_rop = 147 OR pu_rop = 148 OR pu_rop = 171 OR pu_rop = 172
+                     OR pu_rop = 206 OR pu_rop = 232 OR pu_rop = 251 OR pu_rop = 252 OR pu_rop = 266
+                     OR pu_rop = 318 OR pu_rop = 321 OR pu_rop = 324 OR pu_rop = 326 OR pu_rop = 333
+                     OR pu_rop = 335 OR pu_rop = 340) BEGIN
+                READ_ASCII (pu_roff + 0x14) pu_rres (8) NULL
+                TO_UPPER pu_rres
+                PATCH_IF pu_rop = 333 AND (~%pu_rres%~ STR_EQ ~~) BEGIN
+                  SET pu_rlen = STRING_LENGTH ~%pu_p%~
+                  PATCH_IF pu_rlen > 7 BEGIN
+                    SNPRINT 7 pu_rpre ~%pu_p%~
+                    SPRINT pu_rres ~%pu_rpre%B~
+                  END ELSE BEGIN
+                    SPRINT pu_rres ~%pu_p%B~
+                  END
+                  TO_UPPER pu_rres
+                END
+                PATCH_IF NOT (~%pu_rres%~ STR_EQ ~~) BEGIN
+                  PATCH_IF NOT FILE_EXISTS_IN_GAME ~%pu_rres%.SPL~ BEGIN
+                    SET $cbr_pu_reserved_absent(~%pu_rres%~) = 1
+                  END ELSE BEGIN
+                    SET $cbr_pu_reserve_scan(~%pu_rres%~) = 1
+                  END
+                END
+              END
+            END
+          END
         END
       END
       SET check_paths = 0
@@ -714,6 +1379,87 @@ BEGIN
     BUT_ONLY
   END
 
+
+  // Transitively reserve absent link targets reachable from preserved non-drink abilities (e.g. grenades)
+  // without cloning or modifying those preserved spells.
+  OUTER_SET pu_rs_more = 1
+  OUTER_WHILE pu_rs_more BEGIN
+    OUTER_SET pu_rs_more = 0
+    ACTION_PHP_EACH cbr_pu_reserve_scan AS pu_rs_spl => pu_rs_one BEGIN
+      ACTION_IF NOT VARIABLE_IS_SET $cbr_pu_reserve_seen(~%pu_rs_spl%~) BEGIN
+        OUTER_SET $cbr_pu_reserve_seen(~%pu_rs_spl%~) = 1
+        ACTION_IF FILE_EXISTS_IN_GAME ~%pu_rs_spl%.SPL~ BEGIN
+          COPY_EXISTING - ~%pu_rs_spl%.SPL~ ~override~
+            PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+              READ_ASCII 0 rs_sig (4)
+              PATCH_IF ~%rs_sig%~ STR_EQ ~SPL ~ BEGIN
+                READ_LONG 0x64 rs_ab READ_SHORT 0x68 rs_nab READ_LONG 0x6a rs_fx READ_SHORT 0x6e rs_eqf READ_SHORT 0x70 rs_eqc
+                PATCH_IF rs_nab >= 0 AND (rs_nab = 0 OR (rs_ab >= 0x72 AND rs_ab <= BUFFER_LENGTH AND rs_nab <= (BUFFER_LENGTH - rs_ab) / 0x28))
+                      AND rs_fx >= 0x72 AND rs_fx <= BUFFER_LENGTH BEGIN
+                  SET rs_max_fx = (BUFFER_LENGTH - rs_fx) / 0x30
+                  PATCH_IF rs_eqc > 0 AND rs_eqf >= 0 AND rs_eqf <= rs_max_fx AND rs_eqc <= (rs_max_fx - rs_eqf) BEGIN
+                    FOR (ri = 0; ri < rs_eqc; ++ri) BEGIN
+                      SET roff = rs_fx + (rs_eqf + ri) * 0x30
+                      READ_SHORT roff rop
+                      PATCH_IF (rop = 146 OR rop = 147 OR rop = 148 OR rop = 171 OR rop = 172
+                             OR rop = 206 OR rop = 232 OR rop = 251 OR rop = 252 OR rop = 266
+                             OR rop = 318 OR rop = 321 OR rop = 324 OR rop = 326 OR rop = 333
+                             OR rop = 335 OR rop = 340) BEGIN
+                        READ_ASCII (roff + 0x14) rres (8) NULL
+                        TO_UPPER rres
+                        PATCH_IF rop = 333 AND (~%rres%~ STR_EQ ~~) BEGIN
+                          SET rlen = STRING_LENGTH ~%pu_rs_spl%~
+                          PATCH_IF rlen > 7 BEGIN SNPRINT 7 rpre ~%pu_rs_spl%~ SPRINT rres ~%rpre%B~ END ELSE BEGIN SPRINT rres ~%pu_rs_spl%B~ END
+                          TO_UPPER rres
+                        END
+                        PATCH_IF NOT (~%rres%~ STR_EQ ~~) BEGIN
+                          PATCH_IF NOT FILE_EXISTS_IN_GAME ~%rres%.SPL~ BEGIN
+                            SET $cbr_pu_reserved_absent(~%rres%~) = 1
+                          END ELSE PATCH_IF NOT VARIABLE_IS_SET $cbr_pu_reserve_seen(~%rres%~) BEGIN
+                            SET $cbr_pu_reserve_scan(~%rres%~) = 1
+                            SET pu_rs_more = 1
+                          END
+                        END
+                      END
+                    END
+                  END
+                  FOR (ra = 0; ra < rs_nab; ++ra) BEGIN
+                    READ_SHORT (rs_ab + ra * 0x28 + 0x1e) rcnt
+                    READ_SHORT (rs_ab + ra * 0x28 + 0x20) rfirst
+                    PATCH_IF rcnt > 0 AND rfirst >= 0 AND rfirst <= rs_max_fx AND rcnt <= (rs_max_fx - rfirst) BEGIN
+                      FOR (ri = 0; ri < rcnt; ++ri) BEGIN
+                        SET roff = rs_fx + (rfirst + ri) * 0x30
+                        READ_SHORT roff rop
+                        PATCH_IF (rop = 146 OR rop = 147 OR rop = 148 OR rop = 171 OR rop = 172
+                             OR rop = 206 OR rop = 232 OR rop = 251 OR rop = 252 OR rop = 266
+                             OR rop = 318 OR rop = 321 OR rop = 324 OR rop = 326 OR rop = 333
+                             OR rop = 335 OR rop = 340) BEGIN
+                          READ_ASCII (roff + 0x14) rres (8) NULL
+                          TO_UPPER rres
+                          PATCH_IF rop = 333 AND (~%rres%~ STR_EQ ~~) BEGIN
+                            SET rlen = STRING_LENGTH ~%pu_rs_spl%~
+                            PATCH_IF rlen > 7 BEGIN SNPRINT 7 rpre ~%pu_rs_spl%~ SPRINT rres ~%rpre%B~ END ELSE BEGIN SPRINT rres ~%pu_rs_spl%B~ END
+                            TO_UPPER rres
+                          END
+                          PATCH_IF NOT (~%rres%~ STR_EQ ~~) BEGIN
+                            PATCH_IF NOT FILE_EXISTS_IN_GAME ~%rres%.SPL~ BEGIN
+                              SET $cbr_pu_reserved_absent(~%rres%~) = 1
+                            END ELSE PATCH_IF NOT VARIABLE_IS_SET $cbr_pu_reserve_seen(~%rres%~) BEGIN
+                              SET $cbr_pu_reserve_scan(~%rres%~) = 1
+                              SET pu_rs_more = 1
+                            END
+                          END
+                        END
+                      END
+                    END
+                  END
+                END
+              END
+            END
+        END
+      END
+    END
+  END
 
   // Visit every linked spell once, then propagate facts through the graph.
   // Cycles terminate on resource identity; depth and payload shape do not veto.
@@ -776,6 +1522,13 @@ BEGIN
     OUTER_SET $cbr_pu_type(~%pu_p%~)=pu_type
   END
 
+  OUTER_SET pu_eeex_live = FILE_EXISTS_IN_GAME ~M___EEex.lua~
+  OUTER_SPRINT pu_genius_lua_list ~~
+  OUTER_SET pu_genius_live_count = 0
+  OUTER_SET pu_genius_enforced_items = 0
+  OUTER_SET pu_saw_genius_timed = 0
+  OUTER_SET pu_genius_all_hooked = 1
+  OUTER_SET pu_clone_idx = 0
   OUTER_SET pu_count_refresh = 0
   OUTER_SET pu_count_keep = 0
   OUTER_SET pu_count_family = 0
@@ -890,7 +1643,619 @@ BEGIN
 
     ACTION_IF (potions AND pu_timed) BEGIN
       ACTION_IF (genius_exempt AND pu_genius) BEGIN
-        PRINT @3302
+        ACTION_IF pu_eeex_live BEGIN
+          OUTER_SET pu_saw_genius_timed = 1
+          OUTER_SPRINT pu_cur_refs ~ ~
+          ACTION_PHP_EACH cbr_pu_refs AS pu_p => pu_one BEGIN
+            OUTER_SPRINT pu_cur_refs ~%pu_cur_refs%%pu_p% ~
+          END
+          ACTION_CLEAR_ARRAY cbr_pu_genius_spls
+          ACTION_CLEAR_ARRAY cbr_pu_scanned_spls
+          ACTION_CLEAR_ARRAY cbr_pu_clone_map
+          ACTION_PHP_EACH cbr_pu_potion AS pu_p => pu_one BEGIN
+            ACTION_IF $cbr_pu_type(~%pu_p%~)=pu_j BEGIN
+              OUTER_SPRINT links $cbr_pu_links(~%pu_p%~)
+              OUTER_PATCH ~%links%~ BEGIN
+                REPLACE_EVALUATE ~[^ ]+~ BEGIN
+                  SET $cbr_pu_genius_spls(~%MATCH0%~)=1
+                  PATCH_IF (INDEX (CASE_INSENSITIVE EXACT_MATCH ~ %MATCH0% ~ ~%pu_cur_refs%~)) < 0 BEGIN
+                    SPRINT pu_cur_refs ~%pu_cur_refs%%MATCH0% ~
+                  END
+                END ~%MATCH0%~
+              END
+            END ELSE BEGIN
+              OUTER_SPRINT other_links $cbr_pu_links(~%pu_p%~)
+              OUTER_PATCH ~%other_links%~ BEGIN
+                REPLACE_EVALUATE ~[^ ]+~ BEGIN
+                  SET $cbr_pu_ext_ref(~%MATCH0%~)=1
+                END ~%MATCH0%~
+              END
+            END
+          END
+          // Transitive discovery over both casting-effect and ability slices for op 146/148/326/333.
+          OUTER_SET pu_added_trans = 1
+          OUTER_WHILE pu_added_trans BEGIN
+            OUTER_SET pu_added_trans = 0
+            ACTION_PHP_EACH cbr_pu_genius_spls AS pu_scan_spl => pu_one BEGIN
+              ACTION_IF NOT VARIABLE_IS_SET $cbr_pu_scanned_spls(~%pu_scan_spl%~) BEGIN
+                OUTER_SET $cbr_pu_scanned_spls(~%pu_scan_spl%~) = 1
+                ACTION_IF FILE_EXISTS_IN_GAME ~%pu_scan_spl%.spl~ BEGIN
+                  COPY_EXISTING - ~%pu_scan_spl%.spl~ ~override~
+                    PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+                      READ_ASCII 0 t_sig (4)
+                      PATCH_IF ~%t_sig%~ STR_EQ ~SPL ~ BEGIN
+                        READ_LONG 0x64 t_ab READ_SHORT 0x68 t_nab READ_LONG 0x6a t_fx READ_SHORT 0x6e t_eq_first READ_SHORT 0x70 t_eq_count
+                        PATCH_IF t_nab >= 0 AND (t_nab = 0 OR (t_ab >= 0x72 AND t_ab <= BUFFER_LENGTH AND t_nab <= (BUFFER_LENGTH - t_ab) / 0x28)) AND t_fx >= 0x72 AND t_fx <= BUFFER_LENGTH BEGIN
+                          PATCH_IF t_eq_count > 0 AND t_eq_first >= 0 AND t_eq_first <= (BUFFER_LENGTH - t_fx) / 0x30 AND t_eq_count <= ((BUFFER_LENGTH - t_fx) / 0x30) - t_eq_first BEGIN
+                            FOR (ti = 0; ti < t_eq_count; ++ti) BEGIN
+                              SET toff = t_fx + (t_eq_first + ti) * 0x30
+                              READ_SHORT toff top
+                              PATCH_IF top = 146 OR top = 148 OR top = 326 OR top = 333 BEGIN
+                                READ_ASCII (toff + 0x14) tres (8) NULL
+                                TO_UPPER tres
+                                PATCH_IF top = 333 AND (~%tres%~ STR_EQ ~~) BEGIN
+                                  SET tlen = STRING_LENGTH ~%pu_scan_spl%~
+                                  PATCH_IF tlen > 7 BEGIN
+                                    SNPRINT 7 tpre ~%pu_scan_spl%~
+                                    SPRINT tres ~%tpre%B~
+                                  END ELSE BEGIN
+                                    SPRINT tres ~%pu_scan_spl%B~
+                                  END
+                                  TO_UPPER tres
+                                END
+                                PATCH_IF NOT (~%tres%~ STR_EQ ~~) BEGIN
+                                  PATCH_IF FILE_EXISTS_IN_GAME ~%tres%.spl~ BEGIN
+                                    PATCH_IF NOT VARIABLE_IS_SET $cbr_pu_genius_spls(~%tres%~) BEGIN
+                                      SET $cbr_pu_genius_spls(~%tres%~) = 1
+                                      PATCH_IF (INDEX (CASE_INSENSITIVE EXACT_MATCH ~ %tres% ~ ~%pu_cur_refs%~)) < 0 BEGIN
+                                        SPRINT pu_cur_refs ~%pu_cur_refs%%tres% ~
+                                      END
+                                      SET pu_added_trans = 1
+                                    END
+                                  END ELSE BEGIN
+                                    SET $cbr_pu_reserved_absent(~%tres%~) = 1
+                                  END
+                                END
+                              END
+                            END
+                          END
+                          FOR (ta = 0; ta < t_nab; ++ta) BEGIN
+                            READ_SHORT (t_ab + ta * 0x28 + 0x1e) tcnt
+                            READ_SHORT (t_ab + ta * 0x28 + 0x20) tfirst
+                            PATCH_IF tcnt > 0 AND tfirst >= 0 AND tfirst <= (BUFFER_LENGTH - t_fx) / 0x30 AND tcnt <= ((BUFFER_LENGTH - t_fx) / 0x30) - tfirst BEGIN
+                              FOR (ti = 0; ti < tcnt; ++ti) BEGIN
+                                SET toff = t_fx + (tfirst + ti) * 0x30
+                                READ_SHORT toff top
+                                PATCH_IF top = 146 OR top = 148 OR top = 326 OR top = 333 BEGIN
+                                  READ_ASCII (toff + 0x14) tres (8) NULL
+                                  TO_UPPER tres
+                                  PATCH_IF top = 333 AND (~%tres%~ STR_EQ ~~) BEGIN
+                                    SET tlen = STRING_LENGTH ~%pu_scan_spl%~
+                                    PATCH_IF tlen > 7 BEGIN
+                                      SNPRINT 7 tpre ~%pu_scan_spl%~
+                                      SPRINT tres ~%tpre%B~
+                                    END ELSE BEGIN
+                                      SPRINT tres ~%pu_scan_spl%B~
+                                    END
+                                    TO_UPPER tres
+                                  END
+                                  PATCH_IF NOT (~%tres%~ STR_EQ ~~) BEGIN
+                                    PATCH_IF FILE_EXISTS_IN_GAME ~%tres%.spl~ BEGIN
+                                      PATCH_IF NOT VARIABLE_IS_SET $cbr_pu_genius_spls(~%tres%~) BEGIN
+                                        SET $cbr_pu_genius_spls(~%tres%~) = 1
+                                        PATCH_IF (INDEX (CASE_INSENSITIVE EXACT_MATCH ~ %tres% ~ ~%pu_cur_refs%~)) < 0 BEGIN
+                                          SPRINT pu_cur_refs ~%pu_cur_refs%%tres% ~
+                                        END
+                                        SET pu_added_trans = 1
+                                      END
+                                    END ELSE BEGIN
+                                      SET $cbr_pu_reserved_absent(~%tres%~) = 1
+                                    END
+                                  END
+                                END
+                              END
+                            END
+                          END
+                        END
+                      END
+                    END
+                END
+              END
+            END
+          END
+          ACTION_SORT_ARRAY_INDICES cbr_pu_genius_spls LEXICOGRAPHICALLY
+          // Validate readability and 16-bit slice bounds BEFORE allocating any private clone
+          // so patched potions never point at an unwritten or truncated CBRPGxxx.spl (R22/P2-13/P2-15).
+          OUTER_SPRINT pu_b36 ~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ~
+          ACTION_PHP_EACH cbr_pu_genius_spls AS pu_spl => pu_one BEGIN
+            ACTION_IF FILE_EXISTS_IN_GAME ~%pu_spl%.spl~ BEGIN
+              OUTER_SET pu_spl_valid = 0
+              COPY_EXISTING - ~%pu_spl%.spl~ ~override~
+                PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+                  READ_ASCII 0 t_sig (4)
+                  PATCH_IF ~%t_sig%~ STR_EQ ~SPL ~ BEGIN
+                    READ_LONG 0x64 t_ab READ_SHORT 0x68 t_nab READ_LONG 0x6a t_fx READ_SHORT 0x6e t_eq_first READ_SHORT 0x70 t_eq_count
+                    PATCH_IF t_nab >= 0 AND (t_nab = 0 OR (t_ab >= 0x72 AND t_ab <= BUFFER_LENGTH AND t_nab <= (BUFFER_LENGTH - t_ab) / 0x28))
+                          AND t_fx >= 0x72 AND t_fx <= BUFFER_LENGTH BEGIN
+                      SET t_max_fx = (BUFFER_LENGTH - t_fx) / 0x30
+                      SET t_ok = 1
+                      PATCH_IF t_eq_count > 0 AND (t_eq_first < 0 OR t_eq_first > t_max_fx OR t_eq_count > (t_max_fx - t_eq_first)) BEGIN
+                        SET t_ok = 0
+                      END
+                      FOR (ta = 0; t_ok AND ta < t_nab; ++ta) BEGIN
+                        READ_SHORT (t_ab + ta * 0x28 + 0x1e) tcnt
+                        READ_SHORT (t_ab + ta * 0x28 + 0x20) tfirst
+                        PATCH_IF tcnt > 0 AND (tfirst < 0 OR tfirst > t_max_fx OR tcnt > (t_max_fx - tfirst)) BEGIN
+                          SET t_ok = 0
+                        END
+                      END
+                      PATCH_IF t_ok BEGIN SET pu_spl_valid = 1 END
+                    END
+                  END
+                END
+              ACTION_IF pu_spl_valid BEGIN
+                OUTER_SPRINT pu_clone_name ~~
+                OUTER_SET pu_found_slot = 0
+                ACTION_IF VARIABLE_IS_SET $cbr_pu_prev_clones(~%pu_spl%~)
+                      AND NOT VARIABLE_IS_SET $cbr_pu_reserve_seen(~%pu_spl%~)
+                      AND NOT VARIABLE_IS_SET $cbr_pu_reserve_scan(~%pu_spl%~)
+                      AND NOT VARIABLE_IS_SET $cbr_pu_ext_ref(~%pu_spl%~)
+                      AND NOT FILE_EXISTS_IN_GAME ~%pu_spl%.itm~
+                      AND NOT FILE_EXISTS_IN_GAME ~%pu_spl%.eff~ BEGIN
+                  OUTER_SPRINT pu_clone_name ~%pu_spl%~
+                  OUTER_SET $cbr_pu_used_clones(~%pu_spl%~) = 1
+                  OUTER_SET pu_found_slot = 1
+                END
+                OUTER_WHILE NOT pu_found_slot AND pu_clone_idx < 46656 BEGIN
+                  OUTER_SET pu_d0 = pu_clone_idx REM 36
+                  OUTER_SET pu_d1 = (pu_clone_idx / 36) REM 36
+                  OUTER_SET pu_d2 = (pu_clone_idx / 1296) REM 36
+                  OUTER_PATCH ~%pu_b36%~ BEGIN
+                    READ_ASCII pu_d2 pu_c2 (1)
+                    READ_ASCII pu_d1 pu_c1 (1)
+                    READ_ASCII pu_d0 pu_c0 (1)
+                  END
+                  OUTER_SPRINT pu_cand ~CBRPG%pu_c2%%pu_c1%%pu_c0%~
+                  OUTER_SET pu_clone_idx += 1
+                  ACTION_IF NOT FILE_EXISTS_IN_GAME ~%pu_cand%.spl~
+                        AND NOT FILE_EXISTS_IN_GAME ~%pu_cand%.itm~
+                        AND NOT FILE_EXISTS_IN_GAME ~%pu_cand%.eff~
+                        AND NOT VARIABLE_IS_SET $cbr_pu_genius_spls(~%pu_cand%~)
+                        AND NOT VARIABLE_IS_SET $cbr_pu_used_clones(~%pu_cand%~)
+                        AND NOT VARIABLE_IS_SET $cbr_pu_reserved_absent(~%pu_cand%~)
+                        AND NOT VARIABLE_IS_SET $cbr_pu_reserve_seen(~%pu_cand%~) BEGIN
+                    OUTER_SPRINT pu_clone_name ~%pu_cand%~
+                    OUTER_SET $cbr_pu_used_clones(~%pu_cand%~) = 1
+                    OUTER_SET pu_found_slot = 1
+                  END
+                END
+                ACTION_IF pu_found_slot BEGIN
+                  OUTER_SPRINT $cbr_pu_clone_map(~%pu_spl%~) ~%pu_clone_name%~
+                  ACTION_IF (INDEX (CASE_INSENSITIVE EXACT_MATCH ~ %pu_clone_name% ~ ~%pu_cur_refs%~)) < 0 BEGIN
+                    OUTER_SPRINT pu_cur_refs ~%pu_cur_refs%%pu_clone_name% ~
+                  END
+                  ACTION_IF NOT VARIABLE_IS_SET $cbr_pu_clone_lua_seen(~%cbr_pu_gen%_%pu_clone_name%~) BEGIN
+                    OUTER_SET $cbr_pu_clone_lua_seen(~%cbr_pu_gen%_%pu_clone_name%~) = 1
+                    OUTER_SPRINT pu_genius_clone_list ~%pu_genius_clone_list%  "%pu_clone_name%",%LNL%~
+                  END
+                  ACTION_IF NOT VARIABLE_IS_SET $cbr_pu_lua_seen(~%cbr_pu_gen%_%pu_clone_name%~) BEGIN
+                    OUTER_SET $cbr_pu_lua_seen(~%cbr_pu_gen%_%pu_clone_name%~) = 1
+                    OUTER_SPRINT pu_genius_lua_list ~%pu_genius_lua_list%  "%pu_clone_name%",%LNL%~
+                    OUTER_SET pu_genius_live_count += 1
+                  END
+                END ELSE BEGIN
+                  OUTER_SET pu_genius_all_hooked = 0
+                  PRINT ~Potion uniqueness: exhausted 8-char CBRPGxxx clone namespace for %pu_spl%.spl.~
+                END
+              END ELSE BEGIN
+                OUTER_SET pu_genius_all_hooked = 0
+                PRINT ~Potion uniqueness: %pu_spl%.spl is unreadable or has out-of-bounds slices; skipping clone redirect.~
+              END
+            END
+          END
+          ACTION_IF (NOT VARIABLE_IS_SET pu_item_seq) BEGIN OUTER_SET pu_item_seq = 0 END
+          ACTION_IF (NOT VARIABLE_IS_SET pu_spl_seq) BEGIN OUTER_SET pu_spl_seq = 0 END
+          ACTION_PHP_EACH cbr_pu_potion AS pu_p => pu_one BEGIN
+            ACTION_IF $cbr_pu_type(~%pu_p%~)=pu_j BEGIN
+              OUTER_SET pu_item_seq += 1
+              COPY_EXISTING ~%pu_p%.itm~ ~override~
+                LPM cbr_pu_layout
+                PATCH_IF pu_ok BEGIN
+                  READ_ASCII 0 pu_head (0x72) READ_SHORT 0x6e eq_first READ_SHORT 0x70 eq_count
+                  SPRINT pu_output_effects ~~
+                  PATCH_IF eq_count > 0 BEGIN READ_ASCII (pu_fx + eq_first * 0x30) pu_output_effects (eq_count * 0x30) END
+                  SPRINT pu_output_abilities ~~ SET pu_out = eq_count SET pu_end = 0x72
+                  SET pu_fits = (eq_count <= 0xffff) ? 1 : 0
+                  PATCH_IF pu_nab > 0 BEGIN SET pu_end = pu_ab + pu_nab * 0x38 END
+                  PATCH_IF eq_count > 0 AND pu_fx + (eq_first + eq_count) * 0x30 > pu_end BEGIN SET pu_end = pu_fx + (eq_first + eq_count) * 0x30 END
+                  SPRINT itm_imp_res ~~
+                  SET itm_src_len = STRING_LENGTH ~%pu_p%~
+                  PATCH_IF itm_src_len > 7 BEGIN
+                    SNPRINT 7 itm_src_pre ~%pu_p%~
+                    SPRINT itm_imp_res ~%itm_src_pre%B~
+                  END ELSE BEGIN
+                    SPRINT itm_imp_res ~%pu_p%B~
+                  END
+                  TO_UPPER itm_imp_res
+                  PATCH_IF pu_nab = 0 BEGIN
+                    INNER_PATCH_SAVE empty_ability ~........................................................~ BEGIN
+                      FOR (j = 0; j < 0x38; ++j) BEGIN WRITE_BYTE j 0 END
+                      WRITE_BYTE 0 3 WRITE_BYTE 0xc 5
+                    END
+                    SPRINT $pu_ability(~%pu_item_seq%_0~) ~%empty_ability%~
+                    SET $pu_orig_first(~%pu_item_seq%_0~) = 0 SET $pu_orig_count(~%pu_item_seq%_0~) = 0
+                    SET pu_nab = 1
+                  END ELSE BEGIN
+                    FOR (pu_a = 0; pu_a < pu_nab; ++pu_a) BEGIN
+                      READ_ASCII (pu_ab + pu_a * 0x38) $pu_ability(~%pu_item_seq%_%pu_a%~) (0x38)
+                      READ_SHORT (pu_ab + pu_a * 0x38 + 0x1e) count READ_SHORT (pu_ab + pu_a * 0x38 + 0x20) first
+                      SET $pu_orig_first(~%pu_item_seq%_%pu_a%~) = first
+                      SET $pu_orig_count(~%pu_item_seq%_%pu_a%~) = count
+                      PATCH_IF count > 0 AND pu_fx + (first + count) * 0x30 > pu_end BEGIN SET pu_end = pu_fx + (first + count) * 0x30 END
+                    END
+                  END
+                  SET has_drink = 0
+                  SET first_actor_ab = 0 - 1
+                  FOR (pu_a = 0; pu_a < pu_nab; ++pu_a) BEGIN
+                    SPRINT ability $pu_ability(~%pu_item_seq%_%pu_a%~)
+                    INNER_PATCH ~%ability%~ BEGIN
+                      READ_BYTE 0xc target
+                      PATCH_IF target = 5 OR target = 7 BEGIN SET has_drink = 1 END
+                      ELSE PATCH_IF target = 1 AND first_actor_ab < 0 BEGIN SET first_actor_ab = pu_a END
+                    END
+                  END
+                  // Convert first living-actor dose ability in place (never duplicate unguarded target=1; R23).
+                  PATCH_IF NOT has_drink AND first_actor_ab >= 0 BEGIN
+                    SPRINT ability $pu_ability(~%pu_item_seq%_%first_actor_ab%~)
+                    INNER_PATCH_SAVE ability ~%ability%~ BEGIN WRITE_BYTE 0 3 WRITE_BYTE 0xc 5 END
+                    SPRINT $pu_ability(~%pu_item_seq%_%first_actor_ab%~) ~%ability%~
+                  END
+                  SPRINT pu_tail ~~
+                  PATCH_IF pu_end < BUFFER_LENGTH BEGIN READ_ASCII pu_end pu_tail (BUFFER_LENGTH - pu_end) END
+                  // Self-targeted abilities (5/7) fire op402 on caster (1); recipient abilities (1) fire op402 on target (2) (P2-08).
+                  INNER_PATCH_SAVE op402_self ~................................................~ BEGIN
+                    FOR (j = 0; j < 0x30; ++j) BEGIN WRITE_BYTE j 0 END
+                    WRITE_SHORT 0 402 WRITE_BYTE 2 1 WRITE_BYTE 0xc 1 WRITE_BYTE 0xd 2
+                    WRITE_BYTE 0x12 100 WRITE_ASCII 0x14 ~CBRPGUNQ~ #8
+                  END
+                  INNER_PATCH_SAVE op402_recip ~................................................~ BEGIN
+                    FOR (j = 0; j < 0x30; ++j) BEGIN WRITE_BYTE j 0 END
+                    WRITE_SHORT 0 402 WRITE_BYTE 2 2 WRITE_BYTE 0xc 1 WRITE_BYTE 0xd 2
+                    WRITE_BYTE 0x12 100 WRITE_ASCII 0x14 ~CBRPGUNQ~ #8
+                  END
+                  // Group overlapping dose slices by (item_seq, is_recip, starting offset) so CLEAR_ARRAY
+                  // scalar retention can never leak across items (P1-08) and mixed targets keep distinct op402 targets (P2-08).
+                  CLEAR_ARRAY pu_dose_grp_end
+                  CLEAR_ARRAY pu_dose_grp_f
+                  CLEAR_ARRAY pu_dose_grp_recip
+                  CLEAR_ARRAY pu_dose_grp_base
+                  CLEAR_ARRAY pu_dose_grp_pref
+                  CLEAR_ARRAY pu_nd_used
+                  CLEAR_ARRAY pu_nd_pref
+                  SET pu_nd_has = 0
+                  SET pu_nd_min = 0x7fffffff
+                  SET pu_nd_max = 0
+                  FOR (pu_a = 0; pu_a < pu_nab; ++pu_a) BEGIN
+                    SPRINT ability $pu_ability(~%pu_item_seq%_%pu_a%~)
+                    SET orig_f = $pu_orig_first(~%pu_item_seq%_%pu_a%~)
+                    SET orig_c = $pu_orig_count(~%pu_item_seq%_%pu_a%~)
+                    INNER_PATCH ~%ability%~ BEGIN READ_BYTE 0xc ability_target END
+                    SET is_dose = (ability_target = 5 OR ability_target = 7 OR ability_target = 1) ? 1 : 0
+                    SET is_recip = (ability_target = 1) ? 1 : 0
+                    SET $pu_ab_is_dose(~%pu_item_seq%_%pu_a%~) = is_dose
+                    PATCH_IF is_dose BEGIN
+                      SPRINT grp_key ~%pu_item_seq%_%is_recip%_%orig_f%~
+                      SPRINT $pu_ab_grp_key(~%pu_item_seq%_%pu_a%~) ~%grp_key%~
+                      SET end_i = (orig_c > 0) ? (orig_f + orig_c) : orig_f
+                      PATCH_IF NOT VARIABLE_IS_SET $pu_dose_grp_end(~%grp_key%~) OR end_i > $pu_dose_grp_end(~%grp_key%~) BEGIN
+                        SET $pu_dose_grp_end(~%grp_key%~) = end_i
+                        SET $pu_dose_grp_f(~%grp_key%~) = orig_f
+                        SET $pu_dose_grp_recip(~%grp_key%~) = is_recip
+                      END
+                    END ELSE PATCH_IF orig_c > 0 BEGIN
+                      SET pu_nd_has = 1
+                      PATCH_IF orig_f < pu_nd_min BEGIN SET pu_nd_min = orig_f END
+                      SET nd_e = orig_f + orig_c
+                      PATCH_IF nd_e > pu_nd_max BEGIN SET pu_nd_max = nd_e END
+                      FOR (ui = orig_f; ui < nd_e; ++ui) BEGIN SET $pu_nd_used(~%pu_item_seq%_%ui%~) = 1 END
+                    END
+                  END
+                  // Emit each dose group once: [op402 CBRPGUNQ] + compacted kept slice.
+                  SET pu_item_has_dose = 0
+                  PHP_EACH pu_dose_grp_end AS grp_key => grp_end BEGIN
+                    SET pu_item_has_dose = 1
+                    SET grp_f = $pu_dose_grp_f(~%grp_key%~)
+                    SET grp_recip = $pu_dose_grp_recip(~%grp_key%~)
+                    SET grp_base = pu_out
+                    SET $pu_dose_grp_base(~%grp_key%~) = grp_base
+                    PATCH_IF grp_recip = 1 BEGIN
+                      SPRINT grp_buf ~%op402_recip%~
+                    END ELSE BEGIN
+                      SPRINT grp_buf ~%op402_self%~
+                    END
+                    SET grp_kept = 0
+                    FOR (gi = grp_f; gi < grp_end; ++gi) BEGIN
+                      SET $pu_dose_grp_pref(~%grp_key%_%gi%~) = grp_kept
+                      READ_ASCII (pu_fx + gi * 0x30) one_fx (0x30)
+                      SET keep_fx = 1
+                      INNER_PATCH_SAVE one_fx ~%one_fx%~ BEGIN
+                        READ_SHORT 0 op
+                        READ_BYTE 0x0c tm
+                        READ_LONG 0x0e du
+                        READ_ASCII 0x14 res (8) NULL
+                        TO_UPPER res
+                        PATCH_IF (op = 402 AND ~%res%~ STRING_EQUAL_CASE ~CBRPGUNQ~)
+                              OR (op = 321 AND (INDEX (CASE_INSENSITIVE EXACT_MATCH ~ %res% ~ ~%pu_cur_refs%~)) >= 0)
+                              OR ((du > 0 OR tm = 1 OR tm = 2 OR tm = 5 OR tm = 8 OR tm = 9) AND (op = 206 OR op = 318 OR op = 324) AND (INDEX (CASE_INSENSITIVE EXACT_MATCH ~ %res% ~ ~%pu_cur_refs%~)) >= 0) BEGIN
+                          SET keep_fx = 0
+                        END ELSE PATCH_IF (op = 146 OR op = 148 OR op = 326 OR op = 333 OR op = 206 OR op = 318 OR op = 324) BEGIN
+                          PATCH_IF op = 333 AND (~%res%~ STR_EQ ~~) BEGIN
+                            PATCH_IF VARIABLE_IS_SET $cbr_pu_clone_map(~%itm_imp_res%~) BEGIN
+                              SPRINT itm_imp_target $cbr_pu_clone_map(~%itm_imp_res%~)
+                              WRITE_ASCIIE 0x14 ~%itm_imp_target%~ #8
+                            END
+                          END ELSE BEGIN
+                            PHP_EACH cbr_pu_clone_map AS orig_s => clone_s BEGIN
+                              PATCH_IF ~%res%~ STRING_EQUAL_CASE ~%orig_s%~ BEGIN
+                                WRITE_ASCIIE 0x14 ~%clone_s%~ #8
+                              END
+                            END
+                          END
+                        END
+                      END
+                      PATCH_IF keep_fx BEGIN
+                        SPRINT grp_buf ~%grp_buf%%one_fx%~
+                        SET grp_kept += 1
+                      END
+                    END
+                    SET $pu_dose_grp_pref(~%grp_key%_%grp_end%~) = grp_kept
+                    SET grp_len = 1 + grp_kept
+                    PATCH_IF grp_base > 0xffff OR grp_len > 0xffff OR (grp_base + grp_len) > 0x10000 BEGIN
+                      SET pu_fits = 0
+                    END
+                    SPRINT pu_output_effects ~%pu_output_effects%%grp_buf%~
+                    SET pu_out += grp_len
+                  END
+                  // Emit non-dose referenced effects once in a compacted shared table.
+                  SET pu_nd_base = pu_out
+                  PATCH_IF pu_nd_has BEGIN
+                    SET nd_kept = 0
+                    FOR (ni = pu_nd_min; ni < pu_nd_max; ++ni) BEGIN
+                      SET $pu_nd_pref(~%pu_item_seq%_%ni%~) = nd_kept
+                      PATCH_IF VARIABLE_IS_SET $pu_nd_used(~%pu_item_seq%_%ni%~) BEGIN
+                        READ_ASCII (pu_fx + ni * 0x30) one_fx (0x30)
+                        SPRINT pu_output_effects ~%pu_output_effects%%one_fx%~
+                        SET nd_kept += 1
+                      END
+                    END
+                    SET $pu_nd_pref(~%pu_item_seq%_%pu_nd_max%~) = nd_kept
+                    PATCH_IF pu_nd_base > 0xffff OR nd_kept > 0xffff OR (pu_nd_base + nd_kept) > 0x10000 BEGIN
+                      SET pu_fits = 0
+                    END
+                    SET pu_out += nd_kept
+                  END
+                  FOR (pu_a = 0; pu_a < pu_nab; ++pu_a) BEGIN
+                    SPRINT ability $pu_ability(~%pu_item_seq%_%pu_a%~)
+                    SET orig_f = $pu_orig_first(~%pu_item_seq%_%pu_a%~)
+                    SET orig_c = $pu_orig_count(~%pu_item_seq%_%pu_a%~)
+                    SET is_dose = $pu_ab_is_dose(~%pu_item_seq%_%pu_a%~)
+                    PATCH_IF is_dose BEGIN
+                      SPRINT grp_key $pu_ab_grp_key(~%pu_item_seq%_%pu_a%~)
+                      SET new_off = $pu_dose_grp_base(~%grp_key%~)
+                      SET end_i = (orig_c > 0) ? (orig_f + orig_c) : orig_f
+                      SET new_cnt = 1 + ($pu_dose_grp_pref(~%grp_key%_%end_i%~) - $pu_dose_grp_pref(~%grp_key%_%orig_f%~))
+                    END ELSE PATCH_IF orig_c > 0 BEGIN
+                      SET end_i = orig_f + orig_c
+                      SET new_off = pu_nd_base + $pu_nd_pref(~%pu_item_seq%_%orig_f%~)
+                      SET new_cnt = $pu_nd_pref(~%pu_item_seq%_%end_i%~) - $pu_nd_pref(~%pu_item_seq%_%orig_f%~)
+                    END ELSE BEGIN
+                      SET new_off = (pu_out > 0xffff) ? 0 : pu_out
+                      SET new_cnt = 0
+                    END
+                    PATCH_IF new_cnt = 0 AND new_off > 0xffff BEGIN
+                      SET new_off = 0
+                    END
+                    PATCH_IF new_off > 0xffff OR new_cnt > 0xffff OR (new_off + new_cnt) > 0x10000 BEGIN
+                      SET pu_fits = 0
+                    END
+                    INNER_PATCH_SAVE ability ~%ability%~ BEGIN WRITE_SHORT 0x1e new_cnt WRITE_SHORT 0x20 new_off END
+                    SPRINT pu_output_abilities ~%pu_output_abilities%%ability%~
+                  END
+                  PATCH_IF pu_item_has_dose = 0 BEGIN
+                    PATCH_PRINT ~Potion uniqueness: %SOURCE_FILE% has no drink/actor dose abilities; leaving item untouched.~
+                  END ELSE PATCH_IF pu_fits BEGIN
+                    SPRINT result ~%pu_head%%pu_output_abilities%%pu_output_effects%%pu_tail%~
+                    DELETE_BYTES 0 BUFFER_LENGTH INSERT_BYTES 0 (STRING_LENGTH ~%result%~) WRITE_ASCIIE 0 ~%result%~
+                    WRITE_LONG 0x64 0x72 WRITE_SHORT 0x68 pu_nab WRITE_LONG 0x6a (0x72 + pu_nab * 0x38) WRITE_SHORT 0x6e 0
+                    READ_LONG 0x4c pu_g_wt
+                    SET pu_g_eng = 1
+                    PATCH_IF VARIABLE_IS_SET EE_LANGUAGE BEGIN
+                      SET pu_g_eng = ~%EE_LANGUAGE%~ STRING_EQUAL_CASE ~en_us~
+                    END
+                    PATCH_IF pu_g_eng BEGIN
+                      SPRINT pu_g_desc ~Potion of Genius
+
+This potion temporarily increases Intelligence. Under EEex with Chriz Easy BG's Challenge Mode StrictPotions rule enabled, drinking another Potion of Genius refreshes its duration instead of stacking. When StrictPotions is disabled, Potions of Genius stack normally.
+
+Special: Temporarily increases Intelligence
+Weight: %pu_g_wt%~
+                      SET pu_g_ref = RESOLVE_STR_REF (~%pu_g_desc%~)
+                      WRITE_LONG 0x54 pu_g_ref
+                    END
+                    SET pu_genius_enforced_items += 1
+                    PATCH_IF NOT VARIABLE_IS_SET $cbr_pu_lua_seen(~%cbr_pu_gen%_%pu_p%~) BEGIN
+                      SET $cbr_pu_lua_seen(~%cbr_pu_gen%_%pu_p%~) = 1
+                      SPRINT pu_genius_lua_list ~%pu_genius_lua_list%  "%pu_p%",%LNL%~
+                      SET pu_genius_live_count += 1
+                    END
+                  END ELSE BEGIN
+                    SET pu_genius_all_hooked = 0
+                    PATCH_PRINT ~Potion uniqueness: %SOURCE_FILE% exceeds 16-bit effect slice indices; only this resource is unchanged.~
+                  END
+                END ELSE BEGIN
+                  SET pu_genius_all_hooked = 0
+                END
+              BUT_ONLY
+            END
+          END
+          // Emit private cloned helper SPLs with unconditional op321 and lasting op206/318/324
+          // stripped across ONE unified prefix-sum table covering both casting-effect (global)
+          // and ability slices (P2-10), while making implicit op333 targets explicit even when
+          // <SOURCE>B.SPL is absent (P2-09).
+          ACTION_PHP_EACH cbr_pu_clone_map AS pu_spl => pu_clone_name BEGIN
+            OUTER_SET pu_spl_seq += 1
+            COPY_EXISTING ~%pu_spl%.spl~ ~override/%pu_clone_name%.spl~
+              PATCH_IF BUFFER_LENGTH >= 0x72 BEGIN
+                READ_ASCII 0 sp_sig (4)
+                PATCH_IF ~%sp_sig%~ STR_EQ ~SPL ~ BEGIN
+                  READ_LONG 0x64 sp_ab READ_SHORT 0x68 sp_nab READ_LONG 0x6a sp_fx READ_SHORT 0x6e sp_eq_first READ_SHORT 0x70 sp_eq_count
+                  PATCH_IF sp_nab >= 0 AND (sp_nab = 0 OR (sp_ab >= 0x72 AND sp_ab <= BUFFER_LENGTH AND sp_nab <= (BUFFER_LENGTH - sp_ab) / 0x28)) AND sp_fx >= 0x72 AND sp_fx <= BUFFER_LENGTH BEGIN
+                    READ_ASCII 0 sp_head (0x72)
+                    SPRINT sp_imp_res ~~
+                    SET sp_src_len = STRING_LENGTH ~%pu_spl%~
+                    PATCH_IF sp_src_len > 7 BEGIN
+                      SNPRINT 7 sp_src_pre ~%pu_spl%~
+                      SPRINT sp_imp_res ~%sp_src_pre%B~
+                    END ELSE BEGIN
+                      SPRINT sp_imp_res ~%pu_spl%B~
+                    END
+                    TO_UPPER sp_imp_res
+                    CLEAR_ARRAY sp_used
+                    CLEAR_ARRAY sp_pref
+                    SET sp_out_fx_buf = 0
+                    SPRINT sp_out_fx ~~
+                    SET sp_fits = 1
+                    SET sp_has_fx = 0
+                    SET sp_min_f = 0x7fffffff
+                    SET sp_max_end = 0
+                    SET sp_end = 0x72
+                    PATCH_IF sp_nab > 0 BEGIN SET sp_end = sp_ab + sp_nab * 0x28 END
+                    SET sp_max_fx = (BUFFER_LENGTH - sp_fx) / 0x30
+                    SET sp_eq_valid = (sp_eq_count > 0 AND sp_eq_first >= 0 AND sp_eq_first <= sp_max_fx AND sp_eq_count <= (sp_max_fx - sp_eq_first)) ? 1 : 0
+                    PATCH_IF sp_eq_valid BEGIN
+                      SET sp_has_fx = 1
+                      PATCH_IF sp_eq_first < sp_min_f BEGIN SET sp_min_f = sp_eq_first END
+                      SET sp_eq_end = sp_eq_first + sp_eq_count
+                      PATCH_IF sp_eq_end > sp_max_end BEGIN SET sp_max_end = sp_eq_end END
+                      PATCH_IF (sp_fx + sp_eq_end * 0x30) > sp_end BEGIN SET sp_end = sp_fx + sp_eq_end * 0x30 END
+                      FOR (ui = sp_eq_first; ui < sp_eq_end; ++ui) BEGIN SET $sp_used(~%pu_spl_seq%_%ui%~) = 1 END
+                    END
+                    FOR (sa = 0; sa < sp_nab; ++sa) BEGIN
+                      READ_ASCII (sp_ab + sa * 0x28) $sp_abil_raw(~%pu_spl_seq%_%sa%~) (0x28)
+                      READ_SHORT (sp_ab + sa * 0x28 + 0x1e) scnt
+                      READ_SHORT (sp_ab + sa * 0x28 + 0x20) sfirst
+                      SET $sp_ab_cnt(~%pu_spl_seq%_%sa%~) = scnt
+                      SET $sp_ab_first(~%pu_spl_seq%_%sa%~) = sfirst
+                      PATCH_IF scnt > 0 AND sfirst >= 0 AND sfirst <= sp_max_fx AND scnt <= (sp_max_fx - sfirst) BEGIN
+                        SET sp_has_fx = 1
+                        PATCH_IF sfirst < sp_min_f BEGIN SET sp_min_f = sfirst END
+                        SET se = sfirst + scnt
+                        PATCH_IF se > sp_max_end BEGIN SET sp_max_end = se END
+                        PATCH_IF (sp_fx + se * 0x30) > sp_end BEGIN SET sp_end = sp_fx + se * 0x30 END
+                        FOR (ui = sfirst; ui < se; ++ui) BEGIN SET $sp_used(~%pu_spl_seq%_%ui%~) = 1 END
+                      END
+                    END
+                    SET sp_kept_total = 0
+                    PATCH_IF sp_has_fx BEGIN
+                      FOR (si = sp_min_f; si < sp_max_end; ++si) BEGIN
+                        SET $sp_pref(~%pu_spl_seq%_%si%~) = sp_kept_total
+                        PATCH_IF VARIABLE_IS_SET $sp_used(~%pu_spl_seq%_%si%~) BEGIN
+                          READ_ASCII (sp_fx + si * 0x30) one_sfx (0x30)
+                          SET keep_sfx = 1
+                          INNER_PATCH_SAVE one_sfx ~%one_sfx%~ BEGIN
+                            READ_SHORT 0 sop
+                            READ_BYTE 0x0c stm
+                            READ_LONG 0x0e sdu
+                            READ_ASCII 0x14 sres (8) NULL
+                            TO_UPPER sres
+                            PATCH_IF (sop = 321 AND (INDEX (CASE_INSENSITIVE EXACT_MATCH ~ %sres% ~ ~%pu_cur_refs%~)) >= 0)
+                                  OR ((sdu > 0 OR stm = 1 OR stm = 2 OR stm = 5 OR stm = 8 OR stm = 9) AND (sop = 206 OR sop = 318 OR sop = 324) AND (INDEX (CASE_INSENSITIVE EXACT_MATCH ~ %sres% ~ ~%pu_cur_refs%~)) >= 0) BEGIN
+                              SET keep_sfx = 0
+                            END ELSE PATCH_IF (sop = 146 OR sop = 148 OR sop = 326 OR sop = 333 OR sop = 206 OR sop = 318 OR sop = 324) BEGIN
+                              PATCH_IF sop = 333 AND (~%sres%~ STR_EQ ~~) BEGIN
+                                PATCH_IF VARIABLE_IS_SET $cbr_pu_clone_map(~%sp_imp_res%~) BEGIN
+                                  SPRINT s_imp_target $cbr_pu_clone_map(~%sp_imp_res%~)
+                                  WRITE_ASCIIE 0x14 ~%s_imp_target%~ #8
+                                END ELSE BEGIN
+                                  WRITE_ASCIIE 0x14 ~%sp_imp_res%~ #8
+                                END
+                              END ELSE BEGIN
+                                PHP_EACH cbr_pu_clone_map AS orig_s => clone_s BEGIN
+                                  PATCH_IF ~%sres%~ STRING_EQUAL_CASE ~%orig_s%~ BEGIN
+                                    WRITE_ASCIIE 0x14 ~%clone_s%~ #8
+                                  END
+                                END
+                              END
+                            END
+                          END
+                          PATCH_IF keep_sfx BEGIN
+                            SPRINT sp_out_fx ~%sp_out_fx%%one_sfx%~
+                            SET sp_kept_total += 1
+                          END
+                        END
+                      END
+                      SET $sp_pref(~%pu_spl_seq%_%sp_max_end%~) = sp_kept_total
+                      PATCH_IF sp_kept_total > 0x10000 BEGIN
+                        SET sp_fits = 0
+                      END
+                    END
+                    PATCH_IF sp_eq_valid BEGIN
+                      SET sp_eq_end = sp_eq_first + sp_eq_count
+                      SET sp_new_eq_first = $sp_pref(~%pu_spl_seq%_%sp_eq_first%~)
+                      SET sp_new_eq_count = $sp_pref(~%pu_spl_seq%_%sp_eq_end%~) - sp_new_eq_first
+                      PATCH_IF sp_new_eq_count = 0 AND sp_new_eq_first > 0xffff BEGIN
+                        SET sp_new_eq_first = 0
+                      END
+                    END ELSE BEGIN
+                      SET sp_new_eq_first = 0
+                      SET sp_new_eq_count = 0
+                    END
+                    PATCH_IF sp_new_eq_first > 0xffff OR sp_new_eq_count > 0xffff OR (sp_new_eq_first + sp_new_eq_count) > 0x10000 BEGIN
+                      SET sp_fits = 0
+                    END
+                    SPRINT sp_out_ab ~~
+                    FOR (sa = 0; sa < sp_nab; ++sa) BEGIN
+                      SPRINT sp_abil $sp_abil_raw(~%pu_spl_seq%_%sa%~)
+                      SET scnt = $sp_ab_cnt(~%pu_spl_seq%_%sa%~)
+                      SET sfirst = $sp_ab_first(~%pu_spl_seq%_%sa%~)
+                      PATCH_IF scnt > 0 AND sfirst >= 0 AND sfirst <= sp_max_fx AND scnt <= (sp_max_fx - sfirst) BEGIN
+                        SET se = sfirst + scnt
+                        SET snew_off = $sp_pref(~%pu_spl_seq%_%sfirst%~)
+                        SET snew_cnt = $sp_pref(~%pu_spl_seq%_%se%~) - snew_off
+                        PATCH_IF snew_cnt = 0 AND snew_off > 0xffff BEGIN
+                          SET snew_off = 0
+                        END
+                      END ELSE BEGIN
+                        SET snew_off = 0
+                        SET snew_cnt = 0
+                      END
+                      PATCH_IF snew_off > 0xffff OR snew_cnt > 0xffff OR (snew_off + snew_cnt) > 0x10000 BEGIN
+                        SET sp_fits = 0
+                      END
+                      INNER_PATCH_SAVE sp_abil ~%sp_abil%~ BEGIN WRITE_SHORT 0x1e snew_cnt WRITE_SHORT 0x20 snew_off END
+                      SPRINT sp_out_ab ~%sp_out_ab%%sp_abil%~
+                    END
+                    PATCH_IF sp_fits BEGIN
+                      SPRINT sp_tail ~~
+                      PATCH_IF sp_end < BUFFER_LENGTH BEGIN READ_ASCII sp_end sp_tail (BUFFER_LENGTH - sp_end) END
+                      SPRINT sp_res ~%sp_head%%sp_out_ab%%sp_out_fx%%sp_tail%~
+                      DELETE_BYTES 0 BUFFER_LENGTH INSERT_BYTES 0 (STRING_LENGTH ~%sp_res%~) WRITE_ASCIIE 0 ~%sp_res%~
+                      WRITE_LONG 0x64 0x72 WRITE_SHORT 0x68 sp_nab WRITE_LONG 0x6a (0x72 + sp_nab * 0x28) WRITE_SHORT 0x6e sp_new_eq_first WRITE_SHORT 0x70 sp_new_eq_count
+                    END ELSE BEGIN
+                      SET pu_genius_all_hooked = 0
+                      PATCH_PRINT ~Potion uniqueness: %pu_clone_name%.spl exceeds 16-bit effect slice indices; leaving cloned payload unchanged.~
+                    END
+                  END ELSE BEGIN
+                    SET pu_genius_all_hooked = 0
+                  END
+                END ELSE BEGIN
+                  SET pu_genius_all_hooked = 0
+                END
+              END ELSE BEGIN
+                SET pu_genius_all_hooked = 0
+              END
+          END
+        END
       END ELSE ACTION_IF pu_hp BEGIN
           OUTER_SPRINT kf_symbol ~CBR_POTION_%pu_anchor%~
           OUTER_PATCH_SAVE kf_symbol ~%kf_symbol%~ BEGIN
@@ -923,6 +2288,54 @@ BEGIN
   END
 
   ACTION_IF potions BEGIN
+    ACTION_IF (genius_exempt AND pu_eeex_live AND (pu_genius_live_count > 0 OR pu_saw_genius_timed = 1)) BEGIN
+      OUTER_SET pu_genius_hook_ok = (pu_saw_genius_timed = 1 AND pu_genius_all_hooked = 1 AND pu_genius_enforced_items > 0) ? 1 : 0
+      ACTION_IF pu_genius_hook_ok = 1 BEGIN
+        PRINT @3308
+      END ELSE BEGIN
+        PRINT ~Potion uniqueness: Genius live hook unavailable (no enforced dose item or incomplete clone setup); leaving HOOK_ACTIVE=false.~
+      END
+      <<<<<<<< .../cbr-potion-genius-live.lua
+-- Component 331: live Challenge Mode Potion of Genius non-stacking hook (EEex).
+CBRPGU = CBRPGU or {}
+CBRPGU.HOOK_ACTIVE = (%pu_genius_hook_ok% == 1)
+CBRPGU.RESREFS = {
+%pu_genius_lua_list%}
+CBRPGU.CLONES = {
+%pu_genius_clone_list%}
+
+local function _isStrict()
+    local chm = _G.CBRCHM
+    if type(chm) == "table" and type(chm.IsRuleActive) == "function" then
+        return chm.IsRuleActive("StrictPotions")
+    end
+    -- Standalone Component 331 without Challenge Mode keeps Genius exempt.
+    return false
+end
+
+function CBRPGUNQ(effect, target)
+    if not _isStrict() then return end
+    if not target or type(_G.EEex_GameObject_ApplyEffect) ~= "function" then return end
+    for _, res in ipairs(CBRPGU.RESREFS) do
+        pcall(_G.EEex_GameObject_ApplyEffect, target, {
+            effectID = 321,
+            targetType = 1,
+            dwFlags = 2,
+            durationType = 1,
+            m_flags = 2,
+            noSave = 1,
+            immediateResolve = 1,
+            probabilityUpper = 100,
+            probabilityLower = 0,
+            res = res,
+        })
+    end
+end
+
+return CBRPGU
+>>>>>>>>
+      COPY ~.../cbr-potion-genius-live.lua~ ~override/M_CBRPGU.lua~ EVALUATE_BUFFER
+    END
     PRINT @3304
   END
 

@@ -6,7 +6,31 @@ CBRCHM.queued = true
 local ok, why = pcall(function()
     assert(EEex_Active, "EEex is not active; start the game through InfinityLoader")
     assert(type(Infinity_DoFile) == "function", "missing Infinity_DoFile")
-    Infinity_DoFile("CBRCHM")
+    CBRCHM.moduleLoadErrors = CBRCHM.moduleLoadErrors or {}
+    for _, name in ipairs({ "CBRIRN", "CBRCRT", "CBRRUN", "CBRCHM" }) do
+        local mOk, mErr = pcall(Infinity_DoFile, name)
+        if not mOk then
+            local okS, msg = pcall(tostring, mErr)
+            local text = (okS and type(msg) == "string") and msg:gsub("[\r\n]+", " ") or "load error"
+            CBRCHM.moduleLoadErrors[name] = text
+            pcall(print, "[CBR Challenge Mode] failed to load " .. name .. ": " .. text)
+            if name == "CBRIRN" then
+                _G.CBRIRN = nil
+                CBRCHM.ironmanRefused = "CBRIRN load failed: " .. text
+            end
+        elseif name == "CBRIRN" then
+            local irn = _G.CBRIRN
+            if type(irn) ~= "table" or irn.core ~= true
+                or type(irn.SaveJournal) ~= "function"
+                or type(irn.RequestCheckpoint) ~= "function"
+                or type(irn.SyncOnLoad) ~= "function" then
+                _G.CBRIRN = nil
+                CBRCHM.moduleLoadErrors[name] = "CBRIRN missing required core exports"
+                CBRCHM.ironmanRefused = "CBRIRN missing required core exports"
+                pcall(print, "[CBR Challenge Mode] failed to load CBRIRN: missing required core exports")
+            end
+        end
+    end
     assert(CBRCHM.core and type(CBRCHM.Start) == "function", "CBRCHM.lua did not load")
     if type(CBRCHM.RegisterOptions) == "function" then
         CBRCHM.RegisterOptions()

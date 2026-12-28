@@ -105,7 +105,7 @@ def _boot_combat_locks(*, with_chm=False, load_arn_first=False, init_ini=None, b
     state = {"area": None, "combat_trigger": False, "see_hostile": False, "in_cutscene": False}
 
     world = type("World", (), {"m_gameTime": 100})()
-    obj_game = type("Game", (), {"m_worldTime": world, "m_nCombatCounter": 0, "m_nTimeStopCaster": 0})()
+    obj_game = type("Game", (), {"m_worldTime": world, "m_nCombatCounter": 0, "m_nTimeStopCaster": 0, "m_characters": None})()
     g["_py_world"] = world
     g["_py_game"] = obj_game
     lua.execute("""
@@ -274,7 +274,34 @@ def _boot_combat_locks(*, with_chm=False, load_arn_first=False, init_ini=None, b
 
     bgse_calls = []
     g["_py_bgseSet"] = lambda v: bgse_calls.append(bool(v))
-    lua.execute("_bgseArenaApi = { setEnabled = function(_, v) _py_bgseSet(v) end }")
+    lua.execute("""
+    CBRCAP = {
+        isEet = true,
+        hasBg2Content = true,
+        hasToBBalthazar = true,
+        hasSodBridge = true,
+        hasBaeloth = true,
+        hasStaticStrictPotions330 = false,
+        hasDragonsHook = true,
+        hasEmotionHook = true,
+        hasStrictPotionsHook = true,
+        hasBackTravelHook = true,
+        hasBaelothHook = true,
+        hasXpCapsConfig = true,
+        hasXpCapsPolicy = true,
+    }
+    CZCombatQuickLoot = { SetEnabled = function() end }
+    CZSpellLearnXP = { SetEnabled = function() end }
+    CBRPhysRes = { SetEnabled = function() end }
+    CZSTL = { SetEnabled = function() end }
+    CBREMOEX = function() end
+    CBRDVGO = function() end
+    CBMBank_OnCapToggleChanged = function() end
+    CBRPGUNQ = function() end
+    CBMEWP = { SyncBackTravel = function() return true end }
+    CBMBAE = {}
+    _bgseArenaApi = { setEnabled = function(_, v) _py_bgseSet(v) end }
+    """)
 
     order = ["M_CBRARN", "M_CBRCHM"] if load_arn_first else ["M_CBRCHM", "M_CBRARN"]
     for boot in order:

@@ -1,6 +1,6 @@
 BACKUP ~weidu_external/backup/chriz-bg-rebalance~
 AUTHOR ~Christopher Hermann (github.com/Chrizhermann/chriz-bg-rebalance)~
-VERSION ~v0.8.20~
+VERSION ~v0.8.21~
 
 // Load the tested transformation library and define one installer wrapper for
 // all Tempus Holy Power compatibility choices. WeiDU's backup namespace is
@@ -564,7 +564,7 @@ COPY_EXISTING_REGEXP GLOB ~^.*\.[iI][tT][mM]$~ ~override~
       SET cbr_em_si_header = cbr_em_si_ability_offset + cbr_em_si_ab * 0x38
       READ_SHORT (cbr_em_si_header + 0x1e) cbr_em_si_count
       READ_SHORT (cbr_em_si_header + 0x20) cbr_em_si_first
-      PATCH_IF (cbr_em_si_first + cbr_em_si_count > cbr_em_si_effect_count) BEGIN
+      PATCH_IF (cbr_em_si_count > 0 && cbr_em_si_first + cbr_em_si_count > cbr_em_si_effect_count) BEGIN
         SET cbr_em_si_valid = 0
       END
       PATCH_IF (cbr_em_si_valid = 1) BEGIN
@@ -738,9 +738,17 @@ BEGIN
     SPRINT cbr_em_desc_range ~%cbr_em_dd_range%~
     SPRINT cbr_em_desc_casting_time ~%cbr_em_dd_casting_time%~
     PATCH_IF (is_courage = 1) BEGIN
-      SPRINT description @3012
+      PATCH_IF FILE_EXISTS_IN_GAME ~M___EEex.lua~ BEGIN
+        SPRINT description @3017
+      END ELSE BEGIN
+        SPRINT description @3012
+      END
     END ELSE BEGIN
-      SPRINT description @3014
+      PATCH_IF FILE_EXISTS_IN_GAME ~M___EEex.lua~ BEGIN
+        SPRINT description @3018
+      END ELSE BEGIN
+        SPRINT description @3014
+      END
     END
   BUT_ONLY
 END
@@ -948,6 +956,7 @@ ACTION_IF (cbr_em_have_symbol = 1) BEGIN
   LAF cbr_setup_stage STR_VAR file = ~%cbr_em_symbol_resref%.SPL~ END
 END
 
+OUTER_SET cbr_em_eeex_live = FILE_EXISTS_IN_GAME ~M___EEex.lua~
 LAF cbr_apply_emotion_hope_courage
   INT_VAR
     courage_spell_state = cbr_em_courage_state
@@ -961,6 +970,7 @@ LAF cbr_apply_emotion_hope_courage
     horror_present = cbr_em_have_horror
     innate_horror_present = cbr_em_have_innate_horror
     process_scrolls = 0
+    eeex_live = cbr_em_eeex_live
   STR_VAR
     resource_dir = ~override~
     courage_resref = EVAL ~%cbr_em_courage_resref%~

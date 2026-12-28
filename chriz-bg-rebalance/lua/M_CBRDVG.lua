@@ -17,6 +17,10 @@ local function available()
 end
 
 function CBRDVGO(effect, target)
+    if _G.CBRCHM and type(_G.CBRCHM.IsRuleActive) == "function"
+        and not _G.CBRCHM.IsRuleActive("LethalDragonMelee") then
+        return
+    end
     if not available() then
         disabled("required EEex effect/stat API unavailable")
         return

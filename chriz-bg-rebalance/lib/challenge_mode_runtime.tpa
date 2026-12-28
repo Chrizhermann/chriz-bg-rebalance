@@ -1,26 +1,1472 @@
-// Component 370: Live-toggleable EEex Challenge Mode runtime enforcement.
+// Component 370: Live-toggleable EEex Challenge Mode runtime, Run Modes,
+// Honestman Ironman backups, and Run Certificate generator.
 DEFINE_ACTION_FUNCTION cbr_install_challenge_mode_runtime
   STR_VAR source_dir = ~chriz-bg-rebalance/lua~
 BEGIN
   COPY ~%source_dir%/CBRCHM.lua~   ~override/CBRCHM.lua~
+       ~%source_dir%/CBRIRN.lua~   ~override/CBRIRN.lua~
+       ~%source_dir%/CBRRUN.lua~   ~override/CBRRUN.lua~
+       ~%source_dir%/CBRRUN.menu~  ~override/CBRRUN.menu~
+       ~%source_dir%/CBRCRT.lua~   ~override/CBRCRT.lua~
+       ~%source_dir%/CBRCRT.menu~  ~override/CBRCRT.menu~
        ~%source_dir%/M_CBRCHM.lua~ ~override/M_CBRCHM.lua~
+
+  // Emit per-game applicability metadata so CBRCHM/CBRCRT never report inapplicable rules
+  // as missing or unavailable when judging Gold/Silver tier eligibility (R11).
+  OUTER_SET cbr_cap_eet = (GAME_IS ~eet~) ? 1 : 0
+  OUTER_SET cbr_cap_sod = ((GAME_INCLUDES ~sod~) AND NOT (GAME_IS ~eet~)) ? 1 : 0
+  OUTER_SET cbr_cap_bg2 = (GAME_IS ~bg2ee eet~) ? 1 : 0
+  OUTER_SET cbr_cap_balth = (GAME_IS ~bg2ee eet~ AND FILE_EXISTS_IN_GAME ~BALTH.DLG~) ? 1 : 0
+  OUTER_SET cbr_balth_gate_ok = 0
+  OUTER_SET cbr_cap_sod_bridge = 0
+  ACTION_IF (((GAME_INCLUDES ~sod~) OR (GAME_IS ~eet~)) AND FILE_EXISTS_IN_GAME ~CSR26FMX.BCS~ AND FILE_EXISTS_IN_GAME ~CSR26CMX.BCS~ AND FILE_EXISTS_IN_GAME ~CSR26FMI.CRE~ AND FILE_EXISTS_IN_GAME ~CSR26CMI.CRE~) BEGIN
+    OUTER_SET cbr_fm_attached = 0
+    OUTER_SET cbr_cm_attached = 0
+    COPY_EXISTING - ~CSR26FMI.CRE~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x250 BEGIN
+        READ_ASCII 0x248 cbr_fm_scr (8) NULL
+        PATCH_IF ~%cbr_fm_scr%~ STRING_EQUAL_CASE ~CSR26FMX~ BEGIN
+          SET cbr_fm_attached = 1
+        END
+      END
+    COPY_EXISTING - ~CSR26CMI.CRE~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 0x250 BEGIN
+        READ_ASCII 0x248 cbr_cm_scr (8) NULL
+        PATCH_IF ~%cbr_cm_scr%~ STRING_EQUAL_CASE ~CSR26CMX~ BEGIN
+          SET cbr_cm_attached = 1
+        END
+      END
+    ACTION_IF (cbr_fm_attached = 1 AND cbr_cm_attached = 1) BEGIN
+      OUTER_SET cbr_cap_sod_bridge = 1
+    END
+  END
+  OUTER_SET cbr_cap_baeloth = (((GAME_IS ~bgee eet~) OR (GAME_INCLUDES ~sod~)) AND FILE_EXISTS_IN_GAME ~BAELOTH.CRE~) ? 1 : 0
+  OUTER_SET cbr_cap_static_potions = (MOD_IS_INSTALLED ~setup-chriz-bg-rebalance.tp2~ 330 OR MOD_IS_INSTALLED ~chriz-bg-rebalance/setup-chriz-bg-rebalance.tp2~ 330) ? 1 : 0
+  OUTER_SET cbr_cap_dragons = FILE_EXISTS_IN_GAME ~M_CBRDVG.lua~ ? 1 : 0
+  OUTER_SET cbr_cap_emotion = FILE_EXISTS_IN_GAME ~M_CBREMO.lua~ ? 1 : 0
+  OUTER_SET cbr_cap_strict_pot_lua = FILE_EXISTS_IN_GAME ~M_CBRPGU.lua~ ? 1 : 0
+  OUTER_SET cbr_cap_ewp_lua = FILE_EXISTS_IN_GAME ~M_CBMEWP.lua~ ? 1 : 0
+  OUTER_SET cbr_cap_baeloth_lua = FILE_EXISTS_IN_GAME ~M_CBMBAE.lua~ ? 1 : 0
+  OUTER_SET cbr_cap_xp_caps = FILE_EXISTS_IN_GAME ~CBMBKCFG.lua~ ? 1 : 0
+  OUTER_SET cbr_cap_xp_caps_policy = 0
+  ACTION_IF cbr_cap_xp_caps = 1 BEGIN
+    COPY_EXISTING - ~CBMBKCFG.lua~ ~override~
+      PATCH_IF BUFFER_LENGTH > 0 BEGIN
+        // Byte-level Lua scanner scoped strictly to CBMBank_Config fields:
+        // supports CBMBank_Config = { policy = ... }, CBMBank_Config.policy = ...,
+        // CBMBank_Config["policy"] = ..., and ignores unrelated local tables and
+        // dynamic reassignments.
+        SPRINT cbr_bk_last_policy ~~
+        SPRINT cbr_bk_cur_policy ~~
+        SPRINT lx_prev_id ~~
+        SET lx_i = 0
+        SET lx_len = BUFFER_LENGTH
+        SET lx_expect_rhs = 0
+        SET lx_prev_colon = 0
+        SET lx_prev_dot = 0
+        SET lx_brace_depth = 0
+        SET lx_cfg_table_depth = 0
+        SET lx_cfg_table_scope = (0 - 1)
+        SET lx_paren_depth = 0
+        SET lx_cfg_table_paren = 0
+        SET lx_saw_cfg_eq = 0
+        SET lx_cfg_bracket_policy = 0
+        SET lx_cfg_bracket_open = 0
+        SET lx_prev_is_local = 0
+        SET lx_cfg_id_is_local = 0
+        SET lx_at_field_start = 0
+        SET lx_scope_depth = 0
+        SET lx_shadow_depth = (0 - 1)
+        SET lx_g_shadow_depth = (0 - 1)
+        SET lx_env_shadow_depth = (0 - 1)
+        SET lx_in_local_decl = 0
+        SET lx_local_expect_name = 0
+        SET lx_local_decl_brace = 0
+        SET lx_after_local_fn = 0
+        SET lx_in_for_hdr = 0
+        SET lx_for_shadows_cfg = 0
+        SET lx_after_anon_fn = 0
+        SET lx_in_fn_params = 0
+        SET lx_fn_param_brace = 0
+        SET lx_prev_id_qual = 0
+        SET lx_prev_relop = 0
+        SET lx_after_while = 0
+        SET $lx_scope_exec(~0~) = 1
+        WHILE lx_i < lx_len BEGIN
+          READ_BYTE lx_i lx_b
+          // Line comment or long-bracket comment: '--'
+          PATCH_IF lx_b = 45 AND (lx_i + 1) < lx_len BEGIN
+            READ_BYTE (lx_i + 1) lx_b2
+            PATCH_IF lx_b2 = 45 BEGIN
+              SET lx_i += 2
+              SET lx_is_long = 0
+              PATCH_IF lx_i < lx_len BEGIN
+                READ_BYTE lx_i lx_lb
+                PATCH_IF lx_lb = 91 BEGIN
+                  SET lx_eq = 0
+                  SET lx_j = lx_i + 1
+                  WHILE lx_j < lx_len BEGIN
+                    READ_BYTE lx_j lx_eb
+                    PATCH_IF lx_eb = 61 BEGIN
+                      SET lx_eq += 1
+                      SET lx_j += 1
+                    END ELSE BEGIN
+                      SET lx_j = lx_len + 1
+                    END
+                  END
+                  SET lx_open_pos = lx_i + 1 + lx_eq
+                  PATCH_IF lx_open_pos < lx_len BEGIN
+                    READ_BYTE lx_open_pos lx_ob
+                    PATCH_IF lx_ob = 91 BEGIN
+                      SET lx_is_long = 1
+                      SET lx_i = lx_open_pos + 1
+                      SET lx_closed = 0
+                      WHILE lx_i < lx_len AND lx_closed = 0 BEGIN
+                        READ_BYTE lx_i lx_cb
+                        PATCH_IF lx_cb = 93 AND (lx_i + 1 + lx_eq) < lx_len BEGIN
+                          SET lx_match_eq = 1
+                          FOR (lx_k = 0; lx_k < lx_eq; ++lx_k) BEGIN
+                            READ_BYTE (lx_i + 1 + lx_k) lx_kb
+                            PATCH_IF lx_kb != 61 BEGIN SET lx_match_eq = 0 END
+                          END
+                          READ_BYTE (lx_i + 1 + lx_eq) lx_endb
+                          PATCH_IF lx_match_eq = 1 AND lx_endb = 93 BEGIN
+                            SET lx_closed = 1
+                            SET lx_i += lx_eq + 2
+                          END ELSE BEGIN
+                            SET lx_i += 1
+                          END
+                        END ELSE BEGIN
+                          SET lx_i += 1
+                        END
+                      END
+                    END
+                  END
+                END
+              END
+              PATCH_IF lx_is_long = 0 BEGIN
+                SET lx_in_ln = 1
+                WHILE lx_i < lx_len AND lx_in_ln = 1 BEGIN
+                  READ_BYTE lx_i lx_cb
+                  SET lx_i += 1
+                  PATCH_IF lx_cb = 10 OR lx_cb = 13 BEGIN
+                    SET lx_in_ln = 0
+                  END
+                END
+              END
+            END ELSE BEGIN
+              PATCH_IF lx_expect_rhs = 3 BEGIN
+                SPRINT cbr_bk_last_policy ~~
+                SPRINT cbr_bk_cur_policy ~~
+              END
+              SET lx_expect_rhs = 0
+              SET lx_prev_colon = 0
+              SET lx_prev_dot = 0
+              SET lx_prev_is_local = 0
+              SET lx_cfg_id_is_local = 0
+              SET lx_at_field_start = 0
+              SPRINT lx_prev_id ~~
+              SET lx_i += 1
+            END
+          END ELSE PATCH_IF lx_b = 91 BEGIN
+            // Lua long-bracket string literal: [=*[...]=*]
+            SET lx_eq = 0
+            SET lx_j = lx_i + 1
+            WHILE lx_j < lx_len BEGIN
+              READ_BYTE lx_j lx_eb
+              PATCH_IF lx_eb = 61 BEGIN
+                SET lx_eq += 1
+                SET lx_j += 1
+              END ELSE BEGIN
+                SET lx_j = lx_len + 1
+              END
+            END
+            SET lx_open_pos = lx_i + 1 + lx_eq
+            SET lx_is_lstr = 0
+            PATCH_IF lx_open_pos < lx_len BEGIN
+              READ_BYTE lx_open_pos lx_ob
+              PATCH_IF lx_ob = 91 BEGIN
+                SET lx_is_lstr = 1
+                SET lx_start = lx_open_pos + 1
+                PATCH_IF lx_start < lx_len BEGIN
+                  READ_BYTE lx_start lx_nl1
+                  PATCH_IF lx_nl1 = 13 BEGIN
+                    SET lx_start += 1
+                    PATCH_IF lx_start < lx_len BEGIN
+                      READ_BYTE lx_start lx_nl2
+                      PATCH_IF lx_nl2 = 10 BEGIN SET lx_start += 1 END
+                    END
+                  END ELSE PATCH_IF lx_nl1 = 10 BEGIN
+                    SET lx_start += 1
+                  END
+                END
+                SET lx_i = lx_start
+                SET lx_closed = 0
+                WHILE lx_i < lx_len AND lx_closed = 0 BEGIN
+                  READ_BYTE lx_i lx_cb
+                  PATCH_IF lx_cb = 93 AND (lx_i + 1 + lx_eq) < lx_len BEGIN
+                    SET lx_match_eq = 1
+                    FOR (lx_k = 0; lx_k < lx_eq; ++lx_k) BEGIN
+                      READ_BYTE (lx_i + 1 + lx_k) lx_kb
+                      PATCH_IF lx_kb != 61 BEGIN SET lx_match_eq = 0 END
+                    END
+                    READ_BYTE (lx_i + 1 + lx_eq) lx_endb
+                    PATCH_IF lx_match_eq = 1 AND lx_endb = 93 BEGIN
+                      SET lx_closed = 1
+                      SET lx_slen = lx_i - lx_start
+                      PATCH_IF lx_expect_rhs = 2 AND lx_slen >= 0 BEGIN
+                        SPRINT lx_sval ~~
+                        PATCH_IF lx_slen > 0 BEGIN
+                          READ_ASCII lx_start lx_sval (lx_slen)
+                        END
+                        SPRINT cbr_bk_cur_policy ~%lx_sval%~
+                        SET lx_expect_rhs = 3
+                      END ELSE BEGIN
+                        PATCH_IF lx_expect_rhs = 3 BEGIN
+                          SPRINT cbr_bk_last_policy ~~
+                          SPRINT cbr_bk_cur_policy ~~
+                        END
+                        SET lx_expect_rhs = 0
+                      END
+                      SET lx_i += lx_eq + 2
+                    END ELSE BEGIN
+                      SET lx_i += 1
+                    END
+                  END ELSE BEGIN
+                    SET lx_i += 1
+                  END
+                END
+                PATCH_IF lx_closed = 0 BEGIN
+                  SET lx_expect_rhs = 0
+                  SPRINT cbr_bk_cur_policy ~~
+                END
+                SET lx_cfg_bracket_open = 0
+                SET lx_prev_is_local = 0
+                SET lx_cfg_id_is_local = 0
+                SET lx_at_field_start = 0
+              END
+            END
+            PATCH_IF lx_is_lstr = 0 BEGIN
+              PATCH_IF lx_expect_rhs = 3 BEGIN
+                SPRINT cbr_bk_last_policy ~~
+                SPRINT cbr_bk_cur_policy ~~
+              END
+              SET lx_expect_rhs = 0
+              PATCH_IF (lx_brace_depth = 0 AND lx_shadow_depth < 0 AND lx_cfg_id_is_local = 0 AND lx_prev_id_qual = 0 AND $lx_scope_exec(~%lx_scope_depth%~) = 1 AND (~%lx_prev_id%~ STR_EQ ~CBMBank_Config~))
+                    OR (lx_cfg_table_depth > 0 AND lx_brace_depth = lx_cfg_table_depth AND lx_scope_depth = lx_cfg_table_scope AND lx_paren_depth = lx_cfg_table_paren AND lx_at_field_start = 1) BEGIN
+                SET lx_cfg_bracket_open = 1
+              END ELSE BEGIN
+                SET lx_cfg_bracket_open = 0
+              END
+              SET lx_i += 1
+            END
+            SET lx_prev_colon = 0
+            SET lx_prev_dot = 0
+            SET lx_saw_cfg_eq = 0
+            SET lx_prev_is_local = 0
+            SET lx_cfg_id_is_local = 0
+            SET lx_at_field_start = 0
+            SPRINT lx_prev_id ~~
+          END ELSE PATCH_IF lx_b = 34 OR lx_b = 39 BEGIN
+            // Quoted string literal
+            SET lx_q = lx_b
+            SET lx_start = lx_i + 1
+            SET lx_i += 1
+            SPRINT lx_sval ~~
+            SET lx_done_q = 0
+            WHILE lx_i < lx_len AND lx_done_q = 0 BEGIN
+              READ_BYTE lx_i lx_cb
+              PATCH_IF lx_cb = 92 AND (lx_i + 1) < lx_len BEGIN
+                SET lx_i += 2
+              END ELSE PATCH_IF lx_cb = lx_q BEGIN
+                SET lx_done_q = 1
+                SET lx_slen = lx_i - lx_start
+                PATCH_IF lx_cfg_bracket_open = 1 BEGIN
+                  SPRINT lx_keyval ~~
+                  PATCH_IF lx_slen > 0 BEGIN
+                    READ_ASCII lx_start lx_keyval (lx_slen)
+                  END
+                  PATCH_IF (~%lx_keyval%~ STR_EQ ~policy~) BEGIN
+                    SET lx_cfg_bracket_policy = 1
+                  END ELSE BEGIN
+                    SET lx_cfg_bracket_policy = 0
+                  END
+                  SET lx_cfg_bracket_open = 0
+                END ELSE PATCH_IF lx_expect_rhs = 2 AND lx_slen >= 0 BEGIN
+                  PATCH_IF lx_slen > 0 BEGIN
+                    READ_ASCII lx_start lx_sval (lx_slen)
+                  END
+                  SPRINT cbr_bk_cur_policy ~%lx_sval%~
+                  SET lx_expect_rhs = 3
+                END ELSE BEGIN
+                  PATCH_IF lx_expect_rhs = 3 BEGIN
+                    SPRINT cbr_bk_last_policy ~~
+                    SPRINT cbr_bk_cur_policy ~~
+                  END
+                  SET lx_expect_rhs = 0
+                END
+                SET lx_i += 1
+              END ELSE BEGIN
+                SET lx_i += 1
+              END
+            END
+            PATCH_IF lx_done_q = 0 BEGIN
+              SET lx_expect_rhs = 0
+              SPRINT cbr_bk_cur_policy ~~
+              SET lx_cfg_bracket_open = 0
+            END
+            SET lx_prev_colon = 0
+            SET lx_prev_dot = 0
+            SET lx_saw_cfg_eq = 0
+            SET lx_prev_is_local = 0
+            SET lx_cfg_id_is_local = 0
+            SET lx_at_field_start = 0
+            SPRINT lx_prev_id ~~
+          END ELSE PATCH_IF lx_b = 32 OR lx_b = 9 OR lx_b = 10 OR lx_b = 13 BEGIN
+            SET lx_i += 1
+          END ELSE PATCH_IF lx_b = 93 BEGIN
+            // Closing ']' for CBMBank_Config["policy"]
+            PATCH_IF lx_cfg_bracket_policy = 1 BEGIN
+              SET lx_expect_rhs = 1
+              SET lx_cfg_bracket_policy = 0
+            END ELSE BEGIN
+              SET lx_expect_rhs = 0
+            END
+            SET lx_cfg_bracket_open = 0
+            SET lx_prev_dot = 0
+            SET lx_prev_colon = 0
+            SET lx_saw_cfg_eq = 0
+            SET lx_prev_is_local = 0
+            SET lx_cfg_id_is_local = 0
+            SET lx_at_field_start = 0
+            SPRINT lx_prev_id ~~
+            SET lx_i += 1
+          END ELSE PATCH_IF lx_b = 123 BEGIN
+            // Opening '{'
+            PATCH_IF lx_expect_rhs = 2 BEGIN
+              SPRINT cbr_bk_last_policy ~~
+              SPRINT cbr_bk_cur_policy ~~
+            END
+            SET lx_brace_depth += 1
+            PATCH_IF lx_saw_cfg_eq = 1 BEGIN
+              SET lx_cfg_table_depth = lx_brace_depth
+              SET lx_cfg_table_scope = lx_scope_depth
+              SET lx_cfg_table_paren = lx_paren_depth
+              SET lx_at_field_start = 1
+            END ELSE BEGIN
+              SET lx_at_field_start = 0
+            END
+            SET lx_saw_cfg_eq = 0
+            SET lx_expect_rhs = 0
+            SET lx_cfg_bracket_open = 0
+            SET lx_cfg_bracket_policy = 0
+            SET lx_prev_dot = 0
+            SET lx_prev_colon = 0
+            SET lx_prev_is_local = 0
+            SET lx_cfg_id_is_local = 0
+            SPRINT lx_prev_id ~~
+            SET lx_i += 1
+          END ELSE PATCH_IF lx_b = 46 BEGIN
+            PATCH_IF lx_expect_rhs = 3 BEGIN
+              SPRINT cbr_bk_last_policy ~~
+              SPRINT cbr_bk_cur_policy ~~
+              SET lx_expect_rhs = 0
+            END
+            SET lx_prev_dot = 1
+            SET lx_prev_colon = 0
+            SET lx_expect_rhs = 0
+            SET lx_saw_cfg_eq = 0
+            SET lx_cfg_bracket_open = 0
+            SET lx_prev_is_local = 0
+            SET lx_at_field_start = 0
+            SET lx_i += 1
+          END ELSE PATCH_IF lx_b = 58 BEGIN
+            PATCH_IF lx_expect_rhs = 3 BEGIN
+              SPRINT cbr_bk_last_policy ~~
+              SPRINT cbr_bk_cur_policy ~~
+            END
+            SET lx_prev_colon = 1
+            SET lx_prev_dot = 0
+            SET lx_expect_rhs = 0
+            SET lx_saw_cfg_eq = 0
+            SET lx_cfg_bracket_open = 0
+            SET lx_prev_is_local = 0
+            SET lx_cfg_id_is_local = 0
+            SET lx_at_field_start = 0
+            SET lx_i += 1
+          END ELSE PATCH_IF lx_b = 44 OR lx_b = 59 OR lx_b = 125 BEGIN
+            PATCH_IF lx_expect_rhs = 3 BEGIN
+              SPRINT cbr_bk_last_policy ~%cbr_bk_cur_policy%~
+              SPRINT cbr_bk_cur_policy ~~
+            END
+            PATCH_IF lx_b = 125 BEGIN
+              PATCH_IF lx_cfg_table_depth = lx_brace_depth AND lx_scope_depth = lx_cfg_table_scope AND lx_paren_depth = lx_cfg_table_paren BEGIN
+                SET lx_cfg_table_depth = 0
+                SET lx_cfg_table_scope = (0 - 1)
+                SET lx_cfg_table_paren = 0
+              END
+              PATCH_IF lx_brace_depth > 0 BEGIN
+                SET lx_brace_depth -= 1
+              END
+              SET lx_at_field_start = 0
+              SET lx_in_local_decl = 0
+              SET lx_local_expect_name = 0
+            END ELSE PATCH_IF lx_cfg_table_depth > 0 AND lx_brace_depth = lx_cfg_table_depth AND lx_scope_depth = lx_cfg_table_scope AND lx_paren_depth = lx_cfg_table_paren BEGIN
+              SET lx_at_field_start = 1
+              SET lx_in_local_decl = 0
+              SET lx_local_expect_name = 0
+            END ELSE PATCH_IF lx_b = 44 AND lx_in_local_decl = 1 AND lx_brace_depth = lx_local_decl_brace BEGIN
+              SET lx_local_expect_name = 1
+              SET lx_at_field_start = 0
+            END ELSE BEGIN
+              SET lx_at_field_start = 0
+              SET lx_in_local_decl = 0
+              SET lx_local_expect_name = 0
+            END
+            SET lx_expect_rhs = 0
+            SET lx_prev_colon = 0
+            SET lx_prev_dot = 0
+            SET lx_saw_cfg_eq = 0
+            SET lx_cfg_bracket_open = 0
+            SET lx_cfg_bracket_policy = 0
+            SET lx_prev_is_local = 0
+            SET lx_cfg_id_is_local = 0
+            SPRINT lx_prev_id ~~
+            SET lx_i += 1
+          END ELSE PATCH_IF lx_b = 61 BEGIN
+            SET lx_next_is_eq = 0
+            PATCH_IF (lx_i + 1) < lx_len BEGIN
+              READ_BYTE (lx_i + 1) lx_b2
+              PATCH_IF lx_b2 = 61 BEGIN SET lx_next_is_eq = 1 END
+            END
+            PATCH_IF lx_next_is_eq = 1 BEGIN
+              PATCH_IF lx_expect_rhs = 3 BEGIN
+                SPRINT cbr_bk_last_policy ~~
+                SPRINT cbr_bk_cur_policy ~~
+              END
+              SET lx_expect_rhs = 0
+              SET lx_saw_cfg_eq = 0
+              SET lx_i += 2
+            END ELSE PATCH_IF lx_expect_rhs = 1 BEGIN
+              SET lx_expect_rhs = 2
+              SPRINT cbr_bk_last_policy ~~
+              SPRINT cbr_bk_cur_policy ~~
+              SET lx_saw_cfg_eq = 0
+              SET lx_i += 1
+            END ELSE PATCH_IF lx_brace_depth = 0 AND lx_shadow_depth < 0 AND lx_cfg_id_is_local = 0 AND lx_prev_id_qual = 0 AND lx_prev_relop = 0 AND $lx_scope_exec(~%lx_scope_depth%~) = 1 AND (~%lx_prev_id%~ STR_EQ ~CBMBank_Config~) AND lx_prev_dot = 0 AND lx_prev_colon = 0 BEGIN
+              SET lx_saw_cfg_eq = 1
+              SET lx_expect_rhs = 0
+              SPRINT cbr_bk_last_policy ~~
+              SPRINT cbr_bk_cur_policy ~~
+              SET lx_i += 1
+            END ELSE BEGIN
+              PATCH_IF lx_expect_rhs = 3 BEGIN
+                SPRINT cbr_bk_last_policy ~~
+                SPRINT cbr_bk_cur_policy ~~
+              END
+              SET lx_saw_cfg_eq = 0
+              SET lx_expect_rhs = 0
+              SET lx_i += 1
+            END
+            SET lx_in_local_decl = 0
+            SET lx_local_expect_name = 0
+            SET lx_prev_colon = 0
+            SET lx_prev_dot = 0
+            SET lx_cfg_bracket_open = 0
+            SET lx_cfg_bracket_policy = 0
+            SET lx_prev_is_local = 0
+            SET lx_cfg_id_is_local = 0
+            SET lx_at_field_start = 0
+            SPRINT lx_prev_id ~~
+          END ELSE PATCH_IF (lx_b >= 65 AND lx_b <= 90) OR (lx_b >= 97 AND lx_b <= 122) OR lx_b = 95 BEGIN
+            SET lx_id_start = lx_i
+            SET lx_i += 1
+            SET lx_in_id = 1
+            WHILE lx_i < lx_len AND lx_in_id = 1 BEGIN
+              READ_BYTE lx_i lx_cb
+              PATCH_IF (lx_cb >= 65 AND lx_cb <= 90) OR (lx_cb >= 97 AND lx_cb <= 122)
+                    OR (lx_cb >= 48 AND lx_cb <= 57) OR lx_cb = 95 BEGIN
+                SET lx_i += 1
+              END ELSE BEGIN
+                SET lx_in_id = 0
+              END
+            END
+            SET lx_id_len = lx_i - lx_id_start
+            READ_ASCII lx_id_start lx_id (lx_id_len)
+            SET lx_was_kw = 0
+            PATCH_IF lx_prev_dot = 0 AND lx_prev_colon = 0 BEGIN
+              PATCH_IF lx_after_local_fn = 1 BEGIN
+                PATCH_IF (~%lx_id%~ STR_EQ ~CBMBank_Config~) AND lx_shadow_depth < 0 BEGIN
+                  SET lx_shadow_depth = lx_scope_depth
+                END ELSE PATCH_IF (~%lx_id%~ STR_EQ ~_G~) AND lx_g_shadow_depth < 0 BEGIN
+                  SET lx_g_shadow_depth = lx_scope_depth
+                END ELSE PATCH_IF (~%lx_id%~ STR_EQ ~_ENV~) AND lx_env_shadow_depth < 0 BEGIN
+                  SET lx_env_shadow_depth = lx_scope_depth
+                END
+                SET lx_scope_depth += 1
+                SET $lx_scope_exec(~%lx_scope_depth%~) = 0
+                SET lx_after_local_fn = 0
+                SET lx_after_anon_fn = 1
+                SET lx_after_while = 0
+                SET lx_was_kw = 1
+              END ELSE PATCH_IF lx_in_fn_params = 1 AND lx_brace_depth = lx_fn_param_brace BEGIN
+                PATCH_IF (~%lx_id%~ STR_EQ ~CBMBank_Config~) AND lx_shadow_depth < 0 BEGIN
+                  SET lx_shadow_depth = lx_scope_depth
+                END ELSE PATCH_IF (~%lx_id%~ STR_EQ ~_G~) AND lx_g_shadow_depth < 0 BEGIN
+                  SET lx_g_shadow_depth = lx_scope_depth
+                END ELSE PATCH_IF (~%lx_id%~ STR_EQ ~_ENV~) AND lx_env_shadow_depth < 0 BEGIN
+                  SET lx_env_shadow_depth = lx_scope_depth
+                END
+              END ELSE PATCH_IF (~%lx_id%~ STR_EQ ~local~) BEGIN
+                SET lx_in_local_decl = 1
+                SET lx_local_expect_name = 1
+                SET lx_local_decl_brace = lx_brace_depth
+                SET lx_was_kw = 1
+              END ELSE PATCH_IF (~%lx_id%~ STR_EQ ~function~) BEGIN
+                PATCH_IF lx_in_local_decl = 1 AND lx_local_expect_name = 1 BEGIN
+                  SET lx_after_local_fn = 1
+                  SET lx_in_local_decl = 0
+                  SET lx_local_expect_name = 0
+                END ELSE BEGIN
+                  SET lx_scope_depth += 1
+                  SET $lx_scope_exec(~%lx_scope_depth%~) = 0
+                  SET lx_after_anon_fn = 1
+                END
+                SET lx_after_while = 0
+                SET lx_was_kw = 1
+              END ELSE PATCH_IF (~%lx_id%~ STR_EQ ~while~) BEGIN
+                SET lx_after_while = 1
+                SET lx_in_local_decl = 0
+                SET lx_local_expect_name = 0
+                SET lx_was_kw = 1
+              END ELSE PATCH_IF (~%lx_id%~ STR_EQ ~for~) BEGIN
+                SET lx_in_for_hdr = 1
+                SET lx_for_shadows_cfg = 0
+                SET lx_for_shadows_g = 0
+                SET lx_for_shadows_env = 0
+                SET lx_after_while = 0
+                SET lx_in_local_decl = 0
+                SET lx_local_expect_name = 0
+                SET lx_was_kw = 1
+              END ELSE PATCH_IF (~%lx_id%~ STR_EQ ~do~) OR (~%lx_id%~ STR_EQ ~then~) OR (~%lx_id%~ STR_EQ ~repeat~) BEGIN
+                SET lx_parent_exec = $lx_scope_exec(~%lx_scope_depth%~)
+                SET lx_scope_depth += 1
+                PATCH_IF (~%lx_id%~ STR_EQ ~do~) AND lx_in_for_hdr = 0 AND lx_after_while = 0 BEGIN
+                  SET $lx_scope_exec(~%lx_scope_depth%~) = lx_parent_exec
+                END ELSE BEGIN
+                  SET $lx_scope_exec(~%lx_scope_depth%~) = 0
+                END
+                PATCH_IF (~%lx_id%~ STR_EQ ~do~) AND lx_in_for_hdr = 1 BEGIN
+                  PATCH_IF lx_for_shadows_cfg = 1 AND lx_shadow_depth < 0 BEGIN
+                    SET lx_shadow_depth = lx_scope_depth
+                  END
+                  PATCH_IF lx_for_shadows_g = 1 AND lx_g_shadow_depth < 0 BEGIN
+                    SET lx_g_shadow_depth = lx_scope_depth
+                  END
+                  PATCH_IF lx_for_shadows_env = 1 AND lx_env_shadow_depth < 0 BEGIN
+                    SET lx_env_shadow_depth = lx_scope_depth
+                  END
+                  SET lx_in_for_hdr = 0
+                  SET lx_for_shadows_cfg = 0
+                  SET lx_for_shadows_g = 0
+                  SET lx_for_shadows_env = 0
+                END
+                SET lx_after_while = 0
+                SET lx_in_local_decl = 0
+                SET lx_local_expect_name = 0
+                SET lx_was_kw = 1
+              END ELSE PATCH_IF (~%lx_id%~ STR_EQ ~elseif~) BEGIN
+                PATCH_IF lx_shadow_depth >= lx_scope_depth BEGIN SET lx_shadow_depth = (0 - 1) END
+                PATCH_IF lx_g_shadow_depth >= lx_scope_depth BEGIN SET lx_g_shadow_depth = (0 - 1) END
+                PATCH_IF lx_env_shadow_depth >= lx_scope_depth BEGIN SET lx_env_shadow_depth = (0 - 1) END
+                PATCH_IF lx_scope_depth > 0 BEGIN SET lx_scope_depth -= 1 END
+                SET lx_after_while = 0
+                SET lx_in_local_decl = 0
+                SET lx_local_expect_name = 0
+                SET lx_was_kw = 1
+              END ELSE PATCH_IF (~%lx_id%~ STR_EQ ~else~) BEGIN
+                PATCH_IF lx_shadow_depth >= lx_scope_depth BEGIN SET lx_shadow_depth = (0 - 1) END
+                PATCH_IF lx_g_shadow_depth >= lx_scope_depth BEGIN SET lx_g_shadow_depth = (0 - 1) END
+                PATCH_IF lx_env_shadow_depth >= lx_scope_depth BEGIN SET lx_env_shadow_depth = (0 - 1) END
+                SET $lx_scope_exec(~%lx_scope_depth%~) = 0
+                SET lx_after_while = 0
+                SET lx_in_local_decl = 0
+                SET lx_local_expect_name = 0
+                SET lx_was_kw = 1
+              END ELSE PATCH_IF (~%lx_id%~ STR_EQ ~end~) OR (~%lx_id%~ STR_EQ ~until~) BEGIN
+                PATCH_IF lx_shadow_depth >= lx_scope_depth BEGIN SET lx_shadow_depth = (0 - 1) END
+                PATCH_IF lx_g_shadow_depth >= lx_scope_depth BEGIN SET lx_g_shadow_depth = (0 - 1) END
+                PATCH_IF lx_env_shadow_depth >= lx_scope_depth BEGIN SET lx_env_shadow_depth = (0 - 1) END
+                PATCH_IF lx_scope_depth > 0 BEGIN SET lx_scope_depth -= 1 END
+                SET lx_after_while = 0
+                SET lx_in_local_decl = 0
+                SET lx_local_expect_name = 0
+                SET lx_was_kw = 1
+              END ELSE PATCH_IF lx_in_for_hdr = 1 AND (~%lx_id%~ STR_EQ ~CBMBank_Config~) BEGIN
+                SET lx_for_shadows_cfg = 1
+              END ELSE PATCH_IF lx_in_for_hdr = 1 AND (~%lx_id%~ STR_EQ ~_G~) BEGIN
+                SET lx_for_shadows_g = 1
+              END ELSE PATCH_IF lx_in_for_hdr = 1 AND (~%lx_id%~ STR_EQ ~_ENV~) BEGIN
+                SET lx_for_shadows_env = 1
+              END ELSE PATCH_IF lx_in_local_decl = 1 AND lx_brace_depth = lx_local_decl_brace AND lx_local_expect_name = 1 BEGIN
+                PATCH_IF (~%lx_id%~ STR_EQ ~CBMBank_Config~) AND lx_shadow_depth < 0 BEGIN
+                  SET lx_shadow_depth = lx_scope_depth
+                END ELSE PATCH_IF (~%lx_id%~ STR_EQ ~_G~) AND lx_g_shadow_depth < 0 BEGIN
+                  SET lx_g_shadow_depth = lx_scope_depth
+                END ELSE PATCH_IF (~%lx_id%~ STR_EQ ~_ENV~) AND lx_env_shadow_depth < 0 BEGIN
+                  SET lx_env_shadow_depth = lx_scope_depth
+                END
+                SET lx_local_expect_name = 0
+              END ELSE PATCH_IF lx_in_local_decl = 1 BEGIN
+                SET lx_in_local_decl = 0
+                SET lx_local_expect_name = 0
+              END
+            END ELSE BEGIN
+              SET lx_in_local_decl = 0
+              SET lx_local_expect_name = 0
+            END
+            SET lx_is_cfg_policy = 0
+            PATCH_IF lx_prev_colon = 0 AND (~%lx_id%~ STR_EQ ~policy~) BEGIN
+              PATCH_IF lx_brace_depth = 0 AND lx_shadow_depth < 0 AND lx_prev_dot = 1 AND lx_cfg_id_is_local = 0 AND lx_prev_id_qual = 0 AND $lx_scope_exec(~%lx_scope_depth%~) = 1 AND (~%lx_prev_id%~ STR_EQ ~CBMBank_Config~) BEGIN
+                SET lx_is_cfg_policy = 1
+              END ELSE PATCH_IF lx_prev_dot = 0 AND lx_cfg_table_depth > 0 AND lx_brace_depth = lx_cfg_table_depth AND lx_scope_depth = lx_cfg_table_scope AND lx_paren_depth = lx_cfg_table_paren AND lx_at_field_start = 1 BEGIN
+                SET lx_is_cfg_policy = 1
+              END
+            END
+            PATCH_IF lx_expect_rhs = 3 BEGIN
+              PATCH_IF (~%lx_id%~ STR_EQ ~and~) BEGIN
+                SPRINT cbr_bk_cur_policy ~~
+                SET lx_expect_rhs = 2
+              END ELSE PATCH_IF (~%lx_id%~ STR_EQ ~or~) BEGIN
+                SPRINT cbr_bk_last_policy ~%cbr_bk_cur_policy%~
+                SPRINT cbr_bk_cur_policy ~~
+                SET lx_expect_rhs = 0
+              END ELSE BEGIN
+                SPRINT cbr_bk_last_policy ~%cbr_bk_cur_policy%~
+                SPRINT cbr_bk_cur_policy ~~
+                SET lx_expect_rhs = (lx_is_cfg_policy = 1) ? 1 : 0
+              END
+            END ELSE PATCH_IF lx_is_cfg_policy = 1 BEGIN
+              SET lx_expect_rhs = 1
+            END ELSE BEGIN
+              SET lx_expect_rhs = 0
+            END
+            SET lx_cur_id_qual = ((lx_prev_dot = 1 AND NOT (((~%lx_prev_id%~ STR_EQ ~_G~ AND lx_g_shadow_depth < 0) OR (~%lx_prev_id%~ STR_EQ ~_ENV~ AND lx_env_shadow_depth < 0)) AND lx_prev_id_qual = 0)) OR lx_prev_colon = 1) ? 1 : 0
+            SET lx_prev_id_qual = lx_cur_id_qual
+            SET lx_cfg_id_is_local = ((~%lx_id%~ STR_EQ ~CBMBank_Config~) AND (lx_shadow_depth >= 0 OR lx_prev_is_local = 1)) ? 1 : 0
+            SET lx_prev_is_local = (lx_prev_dot = 0 AND lx_prev_colon = 0 AND (~%lx_id%~ STR_EQ ~local~)) ? 1 : 0
+            SPRINT lx_prev_id ~%lx_id%~
+            SET lx_prev_colon = 0
+            SET lx_prev_dot = 0
+            SET lx_saw_cfg_eq = 0
+            SET lx_cfg_bracket_open = 0
+            SET lx_cfg_bracket_policy = 0
+            SET lx_at_field_start = 0
+            SET lx_prev_relop = 0
+          END ELSE BEGIN
+            PATCH_IF lx_expect_rhs = 3 BEGIN
+              SPRINT cbr_bk_last_policy ~~
+              SPRINT cbr_bk_cur_policy ~~
+            END
+            PATCH_IF lx_b = 40 BEGIN
+              SET lx_paren_depth += 1
+            END ELSE PATCH_IF lx_b = 41 AND lx_paren_depth > 0 BEGIN
+              SET lx_paren_depth -= 1
+            END
+            PATCH_IF lx_b = 40 AND lx_after_anon_fn = 1 BEGIN
+              SET lx_after_anon_fn = 0
+              SET lx_in_fn_params = 1
+              SET lx_fn_param_brace = lx_brace_depth
+            END ELSE PATCH_IF lx_b = 41 AND lx_in_fn_params = 1 AND lx_brace_depth = lx_fn_param_brace BEGIN
+              SET lx_in_fn_params = 0
+            END ELSE PATCH_IF lx_b != 44 AND lx_b != 40 AND lx_b != 41 BEGIN
+              SET lx_in_local_decl = 0
+              SET lx_local_expect_name = 0
+            END
+            SET lx_prev_relop = (lx_b = 126 OR lx_b = 60 OR lx_b = 62) ? 1 : 0
+            SET lx_expect_rhs = 0
+            SET lx_prev_colon = 0
+            SET lx_prev_dot = 0
+            SET lx_saw_cfg_eq = 0
+            SET lx_cfg_bracket_open = 0
+            SET lx_cfg_bracket_policy = 0
+            SET lx_prev_is_local = 0
+            SET lx_cfg_id_is_local = 0
+            SET lx_prev_id_qual = 0
+            SET lx_at_field_start = 0
+            SPRINT lx_prev_id ~~
+            SET lx_i += 1
+          END
+        END
+        PATCH_IF lx_expect_rhs = 3 BEGIN
+          SPRINT cbr_bk_last_policy ~%cbr_bk_cur_policy%~
+        END
+        PATCH_IF ~%cbr_bk_last_policy%~ STRING_EQUAL_CASE ~chapter_caps~ BEGIN
+          SET cbr_cap_xp_caps_policy = 1
+        END
+      END
+  END
+
+  // Helper: single-pass O(1) Shannon expansion of ConvinceBalth triggers on
+  // Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0). At most 1 sibling is ever emitted
+  // regardless of how many mixed OR(K) groups appear in a trigger.
+  // split_hit: 0 = unchanged, 1 = rewritten in place, 2 = rewritten + 1 sibling.
+  DEFINE_PATCH_FUNCTION cbr_balth_expand_mixed_or
+    STR_VAR
+      trig_in = ~~
+    RET
+      split_hit
+      keep_str
+      sibling_str
+  BEGIN
+    SET split_hit = 0
+    SPRINT keep_str ~%trig_in%~
+    SPRINT sibling_str ~~
+    SET tl = STRING_LENGTH ~%trig_in%~
+    PATCH_IF tl > 0
+          AND (INDEX (CASE_INSENSITIVE ~ConvinceBalth~ ~%trig_in%~) >= 0)
+          AND (INDEX (CASE_INSENSITIVE ~CBR_CHM_NO_BALTH_ALLY~ ~%trig_in%~) < 0)
+          AND (INDEX (CASE_INSENSITIVE ~OR(~ ~%trig_in%~) >= 0) BEGIN
+      SET tp = 0
+      SET t_cur_or_rem = 0
+      SET t_cur_or_k = 0
+      SET t_cur_pos_cnt = 0
+      SET t_cur_neg_cb = 0
+      SET t_cur_other_cnt = 0
+      SET t_cur_min_val = 0
+      SPRINT t_cur_or_all ~~
+      SPRINT t_cur_other ~~
+      SET t_has_mixed_or = 0
+      SET t_has_all_pos_or = 0
+      SET t_blocked_unsat = 0
+      SPRINT t_collapsed ~~
+      SPRINT t_allowed ~~
+      SPRINT t_blocked ~~
+      INNER_PATCH ~%trig_in%~ BEGIN
+        WHILE tp < tl BEGIN
+          READ_BYTE tp tb
+          PATCH_IF tb = 32 OR tb = 9 OR tb = 10 OR tb = 13 BEGIN
+            SET tp += 1
+          END ELSE PATCH_IF tb = 33 OR (tb >= 65 AND tb <= 90) OR (tb >= 97 AND tb <= 122) OR tb = 95 BEGIN
+            SET tts_s = tp
+            PATCH_IF tb = 33 BEGIN SET tp += 1 END
+            WHILE tp < tl BEGIN
+              READ_BYTE tp tib
+              PATCH_IF (tib >= 65 AND tib <= 90) OR (tib >= 97 AND tib <= 122)
+                    OR (tib >= 48 AND tib <= 57) OR tib = 95 BEGIN
+                SET tp += 1
+              END ELSE BEGIN SET tp_end = tp SET tp = tl + 1 END
+            END
+            PATCH_IF tp > tl BEGIN SET tp = tp_end END
+            WHILE tp < tl BEGIN
+              READ_BYTE tp twb
+              PATCH_IF twb = 32 OR twb = 9 BEGIN SET tp += 1 END ELSE BEGIN SET tp_end = tp SET tp = tl + 1 END
+            END
+            PATCH_IF tp > tl BEGIN SET tp = tp_end END
+            SET t_ftok = 0
+            PATCH_IF tp < tl BEGIN
+              READ_BYTE tp tob
+              PATCH_IF tob = 40 BEGIN
+                SET td = 1 SET tp += 1 SET tinq = 0
+                WHILE tp < tl AND td > 0 BEGIN
+                  READ_BYTE tp tdb
+                  PATCH_IF tinq = 1 BEGIN
+                    PATCH_IF tdb = 92 AND (tp + 1) < tl BEGIN SET tp += 2 END
+                    ELSE PATCH_IF tdb = 34 BEGIN SET tinq = 0 SET tp += 1 END
+                    ELSE BEGIN SET tp += 1 END
+                  END ELSE PATCH_IF tdb = 34 BEGIN SET tinq = 1 SET tp += 1 END
+                  ELSE PATCH_IF tdb = 40 BEGIN SET td += 1 SET tp += 1 END
+                  ELSE PATCH_IF tdb = 41 BEGIN SET td -= 1 SET tp += 1 END
+                  ELSE BEGIN SET tp += 1 END
+                END
+                PATCH_IF td = 0 BEGIN
+                  SET t_ftok = 1
+                  READ_ASCII tts_s ttok (tp - tts_s)
+                END
+              END
+            END
+            PATCH_IF t_ftok = 1 BEGIN
+              SPRINT ttok_u ~%ttok%~
+              TO_UPPER ttok_u
+              PATCH_IF t_cur_or_rem > 0 BEGIN
+                SET t_cur_or_rem -= 1
+                SPRINT t_cur_or_all ~%t_cur_or_all%%ttok%%LNL%~
+                PATCH_IF (~%ttok_u%~ STRING_MATCHES_REGEXP ~^GLOBALGT([ %TAB%]*"CONVINCEBALTH"[ %TAB%]*,[ %TAB%]*"GLOBAL"[ %TAB%]*,[ %TAB%]*-?[0-9]+[ %TAB%]*)$~) = 0 BEGIN
+                  SET t_this_val = 0
+                  INNER_PATCH ~%ttok_u%~ BEGIN
+                    REPLACE_EVALUATE ~GLOBALGT([ %TAB%]*"CONVINCEBALTH"[ %TAB%]*,[ %TAB%]*"GLOBAL"[ %TAB%]*,[ %TAB%]*\(-?[0-9]+\)[ %TAB%]*)~ BEGIN SET t_this_val = MATCH1 END ~%MATCH0%~
+                  END
+                  PATCH_IF t_cur_pos_cnt = 0 OR t_this_val < t_cur_min_val BEGIN
+                    SET t_cur_min_val = t_this_val
+                  END
+                  SET t_cur_pos_cnt += 1
+                END ELSE PATCH_IF (~%ttok_u%~ STRING_MATCHES_REGEXP ~^!GLOBALGT([ %TAB%]*"CONVINCEBALTH"[ %TAB%]*,[ %TAB%]*"GLOBAL"[ %TAB%]*,[ %TAB%]*-?[0-9]+[ %TAB%]*)$~) = 0 BEGIN
+                  SET t_cur_neg_cb = 1
+                  SPRINT t_cur_other ~%t_cur_other%%ttok%%LNL%~
+                  SET t_cur_other_cnt += 1
+                END ELSE BEGIN
+                  SPRINT t_cur_other ~%t_cur_other%%ttok%%LNL%~
+                  SET t_cur_other_cnt += 1
+                END
+                PATCH_IF t_cur_or_rem = 0 BEGIN
+                  PATCH_IF t_cur_pos_cnt > 0 AND t_cur_other_cnt = 0 BEGIN
+                    SET t_has_all_pos_or = 1
+                    SET t_blocked_unsat = 1
+                    SPRINT t_collapsed ~%t_collapsed%GlobalGT("ConvinceBalth","GLOBAL",%t_cur_min_val%)%LNL%~
+                    SPRINT t_allowed ~%t_allowed%GlobalGT("ConvinceBalth","GLOBAL",%t_cur_min_val%)%LNL%~
+                  END ELSE PATCH_IF t_cur_pos_cnt > 0 AND t_cur_other_cnt > 0 BEGIN
+                    SET t_has_mixed_or = 1
+                    SPRINT t_collapsed ~%t_collapsed%OR(%t_cur_or_k%)%LNL%%t_cur_or_all%~
+                    SET t_allow_k = 1 + t_cur_other_cnt
+                    SPRINT t_allowed ~%t_allowed%OR(%t_allow_k%)%LNL%GlobalGT("ConvinceBalth","GLOBAL",%t_cur_min_val%)%LNL%%t_cur_other%~
+                    PATCH_IF t_cur_neg_cb = 0 BEGIN
+                      PATCH_IF t_cur_other_cnt = 1 BEGIN
+                        SPRINT t_blocked ~%t_blocked%%t_cur_other%~
+                      END ELSE BEGIN
+                        SPRINT t_blocked ~%t_blocked%OR(%t_cur_other_cnt%)%LNL%%t_cur_other%~
+                      END
+                    END
+                  END ELSE BEGIN
+                    SPRINT t_collapsed ~%t_collapsed%OR(%t_cur_or_k%)%LNL%%t_cur_or_all%~
+                    SPRINT t_allowed ~%t_allowed%OR(%t_cur_or_k%)%LNL%%t_cur_or_all%~
+                    PATCH_IF t_cur_neg_cb = 0 BEGIN
+                      SPRINT t_blocked ~%t_blocked%OR(%t_cur_or_k%)%LNL%%t_cur_or_all%~
+                    END
+                  END
+                END
+              END ELSE PATCH_IF (~%ttok_u%~ STRING_MATCHES_REGEXP ~^OR([ %TAB%]*[0-9]+[ %TAB%]*)$~) = 0 BEGIN
+                SET t_cur_or_k = 0
+                INNER_PATCH ~%ttok_u%~ BEGIN
+                  REPLACE_EVALUATE ~OR([ %TAB%]*\([0-9]+\)[ %TAB%]*)~ BEGIN SET t_cur_or_k = MATCH1 END ~%MATCH0%~
+                END
+                PATCH_IF t_cur_or_k > 0 BEGIN
+                  SET t_cur_or_rem = t_cur_or_k
+                  SET t_cur_pos_cnt = 0
+                  SET t_cur_neg_cb = 0
+                  SET t_cur_other_cnt = 0
+                  SET t_cur_min_val = 0
+                  SPRINT t_cur_or_all ~~
+                  SPRINT t_cur_other ~~
+                END ELSE BEGIN
+                  SPRINT t_collapsed ~%t_collapsed%%ttok%%LNL%~
+                  SPRINT t_allowed ~%t_allowed%%ttok%%LNL%~
+                  SPRINT t_blocked ~%t_blocked%%ttok%%LNL%~
+                END
+              END ELSE PATCH_IF (~%ttok_u%~ STRING_MATCHES_REGEXP ~^GLOBALGT([ %TAB%]*"CONVINCEBALTH"[ %TAB%]*,[ %TAB%]*"GLOBAL"[ %TAB%]*,[ %TAB%]*-?[0-9]+[ %TAB%]*)$~) = 0 BEGIN
+                SET t_blocked_unsat = 1
+                SPRINT t_collapsed ~%t_collapsed%%ttok%%LNL%~
+                SPRINT t_allowed ~%t_allowed%%ttok%%LNL%~
+              END ELSE PATCH_IF (~%ttok_u%~ STRING_MATCHES_REGEXP ~^!GLOBALGT([ %TAB%]*"CONVINCEBALTH"[ %TAB%]*,[ %TAB%]*"GLOBAL"[ %TAB%]*,[ %TAB%]*-?[0-9]+[ %TAB%]*)$~) = 0 BEGIN
+                SPRINT t_collapsed ~%t_collapsed%%ttok%%LNL%~
+                SPRINT t_allowed ~%t_allowed%%ttok%%LNL%~
+              END ELSE BEGIN
+                SPRINT t_collapsed ~%t_collapsed%%ttok%%LNL%~
+                SPRINT t_allowed ~%t_allowed%%ttok%%LNL%~
+                SPRINT t_blocked ~%t_blocked%%ttok%%LNL%~
+              END
+            END ELSE BEGIN
+              SET tp = tts_s + 1
+            END
+          END ELSE BEGIN
+            SET tp += 1
+          END
+        END
+      END
+      PATCH_IF t_cur_or_rem = 0 BEGIN
+        PATCH_IF t_has_mixed_or = 1 BEGIN
+          PATCH_IF t_blocked_unsat = 1 BEGIN
+            SET split_hit = 1
+            SPRINT keep_str ~Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)%LNL%%t_allowed%~
+          END ELSE BEGIN
+            SET split_hit = 2
+            SPRINT keep_str ~Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)%LNL%%t_allowed%~
+            SPRINT sibling_str ~!Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)%LNL%%t_blocked%~
+          END
+        END ELSE PATCH_IF t_has_all_pos_or = 1 BEGIN
+          SET split_hit = 1
+          SPRINT keep_str ~%t_collapsed%~
+        END
+      END
+    END
+  END
 
   // Option 1 (live-toggleable via CBR_CHM_NO_BALTH_ALLY): gate Ascension Balthazar
   // persuasion and peaceful suicide exits cleanly without discarding dialogue flow.
   ACTION_IF FILE_EXISTS_IN_GAME ~BALTH.DLG~ BEGIN
+    OUTER_SET cbr_balth_had_convince = 0
+    OUTER_SET cbr_balth_gate_ok = 0
+    OUTER_SET cbr_balth_unrep = 0
+    OUTER_SET cbr_balth_needs_valid = 0
     COPY_EXISTING ~BALTH.DLG~ ~override~
-      PATCH_IF BUFFER_LENGTH > 0 AND INDEX_BUFFER (~ConvinceBalth~) >= 0 BEGIN
-        DECOMPILE_AND_PATCH BEGIN
-          REPLACE_TEXTUALLY ~OR(2)[ %TAB%%LNL%%MNL%%WNL%]+!GlobalGT("ConvinceBalth","GLOBAL",\([03]\))[ %TAB%%LNL%%MNL%%WNL%]+!Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)~ ~!GlobalGT("ConvinceBalth","GLOBAL",\1)~
-          REPLACE_TEXTUALLY ~GlobalGT("ConvinceBalth","GLOBAL",\([03]\))[ %TAB%%LNL%%MNL%%WNL%]+Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)~ ~GlobalGT("ConvinceBalth","GLOBAL",\1)~
-          REPLACE_TEXTUALLY ~!GlobalGT("ConvinceBalth","GLOBAL",\([03]\))~ ~CBR_NEG_CONVINCE_BALTH_\1~
-          REPLACE_TEXTUALLY ~GlobalGT("ConvinceBalth","GLOBAL",\([03]\))~ ~GlobalGT("ConvinceBalth","GLOBAL",\1)
-Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)~
-          REPLACE_TEXTUALLY ~CBR_NEG_CONVINCE_BALTH_\([03]\)~ ~OR(2)
-!GlobalGT("ConvinceBalth","GLOBAL",\1)
-!Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)~
+      PATCH_IF BUFFER_LENGTH >= 0x34 BEGIN
+        READ_ASCII 0 cbr_balth_sig (8)
+        PATCH_IF ~%cbr_balth_sig%~ STR_EQ ~DLG V1.0~ BEGIN
+          PATCH_IF INDEX_BUFFER (CASE_INSENSITIVE ~ConvinceBalth~) >= 0 BEGIN
+            SET cbr_balth_had_convince = 1
+            SET cbr_balth_err = 0
+            READ_ASCII 0 cbr_balth_orig (BUFFER_LENGTH)
+            PATCH_TRY
+            // Phase 1 (binary DLG V1.0): split any state or transition trigger containing positive
+            // GlobalGT("ConvinceBalth","GLOBAL",N) inside OR(K), in up to 16 passes.
+            SET dl_ns = LONG_AT 0x08
+            SET dl_os = LONG_AT 0x0c
+            SET dl_nt = LONG_AT 0x10
+            SET dl_ot = LONG_AT 0x14
+            SET dl_ost = LONG_AT 0x18
+            SET dl_nst = LONG_AT 0x1c
+            SET dl_ott = LONG_AT 0x20
+            SET dl_ntt = LONG_AT 0x24
+            SET dl_oa = LONG_AT 0x28
+            SET dl_na = LONG_AT 0x2c
+            SET dl_fl = LONG_AT 0x30
+            SET dl_tbl_ok = (dl_ns >= 0 AND dl_nt >= 0 AND dl_nst >= 0 AND dl_ntt >= 0 AND dl_na >= 0
+              AND (dl_ns = 0 ? (dl_os >= 0 AND dl_os <= BUFFER_LENGTH) : (dl_os >= 0x34 AND dl_os <= BUFFER_LENGTH AND dl_ns <= (BUFFER_LENGTH - dl_os) / 0x10))
+              AND (dl_nt = 0 ? (dl_ot >= 0 AND dl_ot <= BUFFER_LENGTH) : (dl_ot >= 0x34 AND dl_ot <= BUFFER_LENGTH AND dl_nt <= (BUFFER_LENGTH - dl_ot) / 0x20))
+              AND (dl_nst = 0 ? (dl_ost >= 0 AND dl_ost <= BUFFER_LENGTH) : (dl_ost >= 0x34 AND dl_ost <= BUFFER_LENGTH AND dl_nst <= (BUFFER_LENGTH - dl_ost) / 0x08))
+              AND (dl_ntt = 0 ? (dl_ott >= 0 AND dl_ott <= BUFFER_LENGTH) : (dl_ott >= 0x34 AND dl_ott <= BUFFER_LENGTH AND dl_ntt <= (BUFFER_LENGTH - dl_ott) / 0x08))
+              AND (dl_na = 0 ? (dl_oa >= 0 AND dl_oa <= BUFFER_LENGTH) : (dl_oa >= 0x34 AND dl_oa <= BUFFER_LENGTH AND dl_na <= (BUFFER_LENGTH - dl_oa) / 0x08))) ? 1 : 0
+            PATCH_IF dl_tbl_ok = 1 AND (dl_ntt > 0 OR dl_nst > 0) BEGIN
+              CLEAR_ARRAY dl_state_raw
+              CLEAR_ARRAY dl_trans_raw
+              CLEAR_ARRAY dl_strig_str
+              CLEAR_ARRAY dl_ttrig_str
+              CLEAR_ARRAY dl_act_str
+              FOR (si = 0; si < dl_ns; ++si) BEGIN
+                READ_ASCII (dl_os + si * 0x10) $dl_state_raw(~%si%~) (0x10)
+              END
+              FOR (tri = 0; tri < dl_nt; ++tri) BEGIN
+                READ_ASCII (dl_ot + tri * 0x20) $dl_trans_raw(~%tri%~) (0x20)
+              END
+              FOR (sti = 0; sti < dl_nst AND dl_tbl_ok = 1; ++sti) BEGIN
+                READ_LONG (dl_ost + sti * 8) sto
+                READ_LONG (dl_ost + sti * 8 + 4) stl
+                SPRINT sts ~~
+                PATCH_IF stl < 0 OR sto < 0 OR sto > BUFFER_LENGTH OR (stl > 0 AND stl > BUFFER_LENGTH - sto) BEGIN
+                  SET dl_tbl_ok = 0
+                END ELSE PATCH_IF stl > 0 BEGIN
+                  READ_ASCII sto sts (stl)
+                END
+                SPRINT $dl_strig_str(~%sti%~) ~%sts%~
+              END
+              FOR (tti = 0; tti < dl_ntt AND dl_tbl_ok = 1; ++tti) BEGIN
+                READ_LONG (dl_ott + tti * 8) tto
+                READ_LONG (dl_ott + tti * 8 + 4) ttl
+                SPRINT tts ~~
+                PATCH_IF ttl < 0 OR tto < 0 OR tto > BUFFER_LENGTH OR (ttl > 0 AND ttl > BUFFER_LENGTH - tto) BEGIN
+                  SET dl_tbl_ok = 0
+                END ELSE PATCH_IF ttl > 0 BEGIN
+                  READ_ASCII tto tts (ttl)
+                END
+                SPRINT $dl_ttrig_str(~%tti%~) ~%tts%~
+              END
+              FOR (ai = 0; ai < dl_na AND dl_tbl_ok = 1; ++ai) BEGIN
+                READ_LONG (dl_oa + ai * 8) ao
+                READ_LONG (dl_oa + ai * 8 + 4) al
+                SPRINT acts ~~
+                PATCH_IF al < 0 OR ao < 0 OR ao > BUFFER_LENGTH OR (al > 0 AND al > BUFFER_LENGTH - ao) BEGIN
+                  SET dl_tbl_ok = 0
+                END ELSE PATCH_IF al > 0 BEGIN
+                  READ_ASCII ao acts (al)
+                END
+                SPRINT $dl_act_str(~%ai%~) ~%acts%~
+              END
+            END
+            PATCH_IF dl_tbl_ok = 1 AND (dl_ntt > 0 OR dl_nst > 0) BEGIN
+              SET dl_any_changed = 0
+              SET dl_orig_ntt = dl_ntt
+              FOR (tti = 0; tti < dl_orig_ntt; ++tti) BEGIN
+                SET $dl_ttrig_sib(~%tti%~) = (0 - 1)
+              END
+              FOR (tti = 0; tti < dl_orig_ntt; ++tti) BEGIN
+                SPRINT tts $dl_ttrig_str(~%tti%~)
+                LPF cbr_balth_expand_mixed_or STR_VAR trig_in = EVAL ~%tts%~ RET sp_hit = split_hit sp_keep = keep_str sp_sib = sibling_str END
+                PATCH_IF sp_hit = 1 BEGIN
+                  SPRINT $dl_ttrig_str(~%tti%~) ~%sp_keep%~
+                  SET dl_any_changed = 1
+                END ELSE PATCH_IF sp_hit = 2 BEGIN
+                  SPRINT $dl_ttrig_str(~%tti%~) ~%sp_keep%~
+                  SPRINT $dl_ttrig_str(~%dl_ntt%~) ~%sp_sib%~
+                  SET $dl_ttrig_sib(~%tti%~) = dl_ntt
+                  SET dl_ntt += 1
+                  SET dl_any_changed = 1
+                END
+              END
+              PATCH_IF dl_ntt > dl_orig_ntt BEGIN
+                CLEAR_ARRAY dl_state_ft
+                CLEAR_ARRAY dl_state_tc
+                CLEAR_ARRAY dl_new_ft
+                CLEAR_ARRAY dl_new_tc
+                CLEAR_ARRAY dl_new_trans_arr
+                FOR (si = 0; si < dl_ns; ++si) BEGIN
+                  SPRINT srow $dl_state_raw(~%si%~)
+                  INNER_PATCH ~%srow%~ BEGIN
+                    READ_LONG 4 sft
+                    READ_LONG 8 stc
+                  END
+                  SET $dl_state_ft(~%si%~) = sft
+                  SET $dl_state_tc(~%si%~) = stc
+                  SET $dl_new_ft(~%si%~) = sft
+                  SET $dl_new_tc(~%si%~) = stc
+                END
+                SET dl_out_nt = 0
+                FOR (tri = 0; tri < dl_nt; ++tri) BEGIN
+                  SPRINT tr_row $dl_trans_raw(~%tri%~)
+                  INNER_PATCH ~%tr_row%~ BEGIN
+                    READ_LONG 0x00 tr_flags
+                    READ_LONG 0x0c tr_tidx
+                  END
+                  SPRINT $dl_new_trans_arr(~%dl_out_nt%~) ~%tr_row%~
+                  SET dl_out_nt += 1
+                  PATCH_IF ((tr_flags BAND 2) != 0) AND tr_tidx >= 0 AND tr_tidx < dl_orig_ntt AND $dl_ttrig_sib(~%tr_tidx%~) >= 0 BEGIN
+                    SET sib_idx = $dl_ttrig_sib(~%tr_tidx%~)
+                    INNER_PATCH_SAVE dup_row ~%tr_row%~ BEGIN
+                      WRITE_LONG 0x0c sib_idx
+                    END
+                    SPRINT $dl_new_trans_arr(~%dl_out_nt%~) ~%dup_row%~
+                    SET dl_out_nt += 1
+                    FOR (si = 0; si < dl_ns; ++si) BEGIN
+                      SET sft = $dl_state_ft(~%si%~)
+                      SET stc = $dl_state_tc(~%si%~)
+                      PATCH_IF tri >= sft AND tri < (sft + stc) BEGIN
+                        SET $dl_new_tc(~%si%~) += 1
+                      END ELSE PATCH_IF sft > tri BEGIN
+                        SET $dl_new_ft(~%si%~) += 1
+                      END
+                    END
+                  END
+                END
+                CLEAR_ARRAY dl_trans_raw
+                FOR (tri = 0; tri < dl_out_nt; ++tri) BEGIN
+                  SPRINT $dl_trans_raw(~%tri%~) $dl_new_trans_arr(~%tri%~)
+                END
+                SET dl_nt = dl_out_nt
+                FOR (si = 0; si < dl_ns; ++si) BEGIN
+                  SPRINT srow $dl_state_raw(~%si%~)
+                  INNER_PATCH_SAVE srow ~%srow%~ BEGIN
+                    WRITE_LONG 4 $dl_new_ft(~%si%~)
+                    WRITE_LONG 8 $dl_new_tc(~%si%~)
+                  END
+                  SPRINT $dl_state_raw(~%si%~) ~%srow%~
+                END
+              END
+              // Expand state triggers in one pass (insert sibling at st_idx + 1, append cloned state at end).
+              SET sti = 0
+              WHILE sti < dl_nst BEGIN
+                SPRINT sts $dl_strig_str(~%sti%~)
+                LPF cbr_balth_expand_mixed_or STR_VAR trig_in = EVAL ~%sts%~ RET sp_hit = split_hit sp_keep = keep_str sp_sib = sibling_str END
+                PATCH_IF sp_hit = 1 BEGIN
+                  SPRINT $dl_strig_str(~%sti%~) ~%sp_keep%~
+                  SET dl_any_changed = 1
+                  SET sti += 1
+                END ELSE PATCH_IF sp_hit = 2 BEGIN
+                  SPRINT $dl_strig_str(~%sti%~) ~%sp_keep%~
+                  FOR (mj = dl_nst; mj > (sti + 1); --mj) BEGIN
+                    SET mj_prev = mj - 1
+                    SPRINT $dl_strig_str(~%mj%~) $dl_strig_str(~%mj_prev%~)
+                  END
+                  SET sib_st = sti + 1
+                  SPRINT $dl_strig_str(~%sib_st%~) ~%sp_sib%~
+                  SET dl_nst += 1
+                  SET orig_ns = dl_ns
+                  FOR (si = 0; si < orig_ns; ++si) BEGIN
+                    SPRINT srow $dl_state_raw(~%si%~)
+                    INNER_PATCH ~%srow%~ BEGIN
+                      READ_LONG 0x0c s_tidx
+                    END
+                    PATCH_IF s_tidx != 0xffffffff AND s_tidx > sti AND s_tidx < dl_nst BEGIN
+                      INNER_PATCH_SAVE srow ~%srow%~ BEGIN
+                        WRITE_LONG 0x0c (s_tidx + 1)
+                      END
+                      SPRINT $dl_state_raw(~%si%~) ~%srow%~
+                    END ELSE PATCH_IF s_tidx = sti BEGIN
+                      INNER_PATCH_SAVE clone_srow ~%srow%~ BEGIN
+                        WRITE_LONG 0x0c sib_st
+                      END
+                      SPRINT $dl_state_raw(~%dl_ns%~) ~%clone_srow%~
+                      SET dl_ns += 1
+                    END
+                  END
+                  SET dl_any_changed = 1
+                  SET sti += 2
+                END ELSE BEGIN
+                  SET sti += 1
+                END
+              END
+              PATCH_IF dl_any_changed = 1 BEGIN
+                SPRINT dl_new_states ~~
+                SPRINT dl_new_trans ~~
+                FOR (si = 0; si < dl_ns; ++si) BEGIN
+                  SPRINT st_row $dl_state_raw(~%si%~)
+                  SPRINT dl_new_states ~%dl_new_states%%st_row%~
+                END
+                FOR (tri = 0; tri < dl_nt; ++tri) BEGIN
+                  SPRINT tr_row $dl_trans_raw(~%tri%~)
+                  SPRINT dl_new_trans ~%dl_new_trans%%tr_row%~
+                END
+                SET n_os = 0x34
+                SET n_ot = n_os + dl_ns * 0x10
+                SET n_ost = n_ot + dl_nt * 0x20
+                SET n_ott = n_ost + dl_nst * 0x08
+                SET n_oa = n_ott + dl_ntt * 0x08
+                SET str_cur = n_oa + dl_na * 0x08
+                SPRINT dl_tbl_st ~~
+                SPRINT dl_tbl_tt ~~
+                SPRINT dl_tbl_ac ~~
+                SPRINT dl_str_pool ~~
+                FOR (sti = 0; sti < dl_nst; ++sti) BEGIN
+                  SPRINT sval $dl_strig_str(~%sti%~)
+                  SET slen = STRING_LENGTH ~%sval%~
+                  INNER_PATCH_SAVE row8 ~12345678~ BEGIN WRITE_LONG 0 str_cur WRITE_LONG 4 slen END
+                  SPRINT dl_tbl_st ~%dl_tbl_st%%row8%~
+                  SPRINT dl_str_pool ~%dl_str_pool%%sval%~
+                  SET str_cur += slen
+                END
+                FOR (tti = 0; tti < dl_ntt; ++tti) BEGIN
+                  SPRINT sval $dl_ttrig_str(~%tti%~)
+                  SET slen = STRING_LENGTH ~%sval%~
+                  INNER_PATCH_SAVE row8 ~12345678~ BEGIN WRITE_LONG 0 str_cur WRITE_LONG 4 slen END
+                  SPRINT dl_tbl_tt ~%dl_tbl_tt%%row8%~
+                  SPRINT dl_str_pool ~%dl_str_pool%%sval%~
+                  SET str_cur += slen
+                END
+                FOR (ai = 0; ai < dl_na; ++ai) BEGIN
+                  SPRINT sval $dl_act_str(~%ai%~)
+                  SET slen = STRING_LENGTH ~%sval%~
+                  INNER_PATCH_SAVE row8 ~12345678~ BEGIN WRITE_LONG 0 str_cur WRITE_LONG 4 slen END
+                  SPRINT dl_tbl_ac ~%dl_tbl_ac%%row8%~
+                  SPRINT dl_str_pool ~%dl_str_pool%%sval%~
+                  SET str_cur += slen
+                END
+                SPRINT dl_hdr_out ~~
+                INNER_PATCH_SAVE dl_hdr_out ~~ BEGIN
+                  INSERT_BYTES 0 0x34
+                  WRITE_ASCII 0 ~DLG V1.0~ #8
+                  WRITE_LONG 0x08 dl_ns WRITE_LONG 0x0c n_os
+                  WRITE_LONG 0x10 dl_nt WRITE_LONG 0x14 n_ot
+                  WRITE_LONG 0x18 n_ost WRITE_LONG 0x1c dl_nst
+                  WRITE_LONG 0x20 n_ott WRITE_LONG 0x24 dl_ntt
+                  WRITE_LONG 0x28 n_oa WRITE_LONG 0x2c dl_na
+                  WRITE_LONG 0x30 dl_fl
+                END
+                SPRINT dl_rebuilt ~%dl_hdr_out%%dl_new_states%%dl_new_trans%%dl_tbl_st%%dl_tbl_tt%%dl_tbl_ac%%dl_str_pool%~
+                DELETE_BYTES 0 BUFFER_LENGTH
+                INSERT_BYTES 0 (STRING_LENGTH ~%dl_rebuilt%~)
+                WRITE_ASCIIE 0 ~%dl_rebuilt%~
+              END
+            END
+            PATCH_IF dl_tbl_ok = 0 BEGIN
+              SET cbr_balth_err = 1
+            END ELSE BEGIN
+              DECOMPILE_AND_PATCH BEGIN
+                REPLACE_EVALUATE CASE_INSENSITIVE ~~~~~\(IF\([ %TAB%%WNL%%LNL%%MNL%]+WEIGHT[ %TAB%]+#-?[0-9]+\)?[ %TAB%%WNL%%LNL%%MNL%]+\)~\([^~]*\)~\([ %TAB%%WNL%%LNL%%MNL%]\)~~~~~ BEGIN
+                  SPRINT cb_if_hdr ~%MATCH1%~
+                  SPRINT cb_trig_blk ~%MATCH3%~
+                  SPRINT cb_after ~%MATCH4%~
+                  SET cb_has_cb = (INDEX (CASE_INSENSITIVE ~ConvinceBalth~ ~%cb_trig_blk%~) >= 0) ? 1 : 0
+                  SET cb_already_gated = (INDEX (CASE_INSENSITIVE ~CBR_CHM_NO_BALTH_ALLY~ ~%cb_trig_blk%~) >= 0) ? 1 : 0
+                  PATCH_IF cb_has_cb = 1 AND cb_already_gated = 0 BEGIN
+                    INNER_PATCH_SAVE cb_trig_blk ~%cb_trig_blk%~ BEGIN
+                      REPLACE_TEXTUALLY CASE_INSENSITIVE ~OR([ %TAB%]*2[ %TAB%]*)[ %TAB%%WNL%%LNL%%MNL%]+!GlobalGT([ %TAB%]*"ConvinceBalth"[ %TAB%]*,[ %TAB%]*"GLOBAL"[ %TAB%]*,[ %TAB%]*\(-?[0-9]+\)[ %TAB%]*)[ %TAB%%WNL%%LNL%%MNL%]+!Global([ %TAB%]*"CBR_CHM_NO_BALTH_ALLY"[ %TAB%]*,[ %TAB%]*"GLOBAL"[ %TAB%]*,[ %TAB%]*0[ %TAB%]*)~ ~!GlobalGT("ConvinceBalth","GLOBAL",\1)~
+                      REPLACE_TEXTUALLY CASE_INSENSITIVE ~GlobalGT([ %TAB%]*"ConvinceBalth"[ %TAB%]*,[ %TAB%]*"GLOBAL"[ %TAB%]*,[ %TAB%]*\(-?[0-9]+\)[ %TAB%]*)[ %TAB%%WNL%%LNL%%MNL%]+Global([ %TAB%]*"CBR_CHM_NO_BALTH_ALLY"[ %TAB%]*,[ %TAB%]*"GLOBAL"[ %TAB%]*,[ %TAB%]*0[ %TAB%]*)~ ~GlobalGT("ConvinceBalth","GLOBAL",\1)~
+                    END
+                    SET cb_or_rem = 0
+                    SET cb_or_cnt = 0
+                    SPRINT cb_or_body ~~
+                    SPRINT cb_trig_out ~~
+                    INNER_PATCH ~%cb_trig_blk%~ BEGIN
+                      // Balanced parenthesis scanner so nested calls like See(NearestEnemyOf(Myself))
+                      // are never truncated at the first closing parenthesis.
+                      SET cb_p = 0
+                      SET cb_len = BUFFER_LENGTH
+                      WHILE cb_p < cb_len BEGIN
+                        READ_BYTE cb_p cb_b
+                        PATCH_IF cb_b = 32 OR cb_b = 9 OR cb_b = 10 OR cb_b = 13 BEGIN
+                          SET cb_p += 1
+                        END ELSE PATCH_IF cb_b = 33 OR (cb_b >= 65 AND cb_b <= 90) OR (cb_b >= 97 AND cb_b <= 122) OR cb_b = 95 BEGIN
+                          SET cb_ts = cb_p
+                          PATCH_IF cb_b = 33 BEGIN SET cb_p += 1 END
+                          WHILE cb_p < cb_len BEGIN
+                            READ_BYTE cb_p cb_ib
+                            PATCH_IF (cb_ib >= 65 AND cb_ib <= 90) OR (cb_ib >= 97 AND cb_ib <= 122)
+                                  OR (cb_ib >= 48 AND cb_ib <= 57) OR cb_ib = 95 BEGIN
+                              SET cb_p += 1
+                            END ELSE BEGIN
+                              SET cb_ib = 0
+                              SET cb_p_done = cb_p
+                              SET cb_p = cb_len + 1
+                            END
+                          END
+                          PATCH_IF cb_p > cb_len BEGIN SET cb_p = cb_p_done END
+                          WHILE cb_p < cb_len BEGIN
+                            READ_BYTE cb_p cb_wb
+                            PATCH_IF cb_wb = 32 OR cb_wb = 9 BEGIN
+                              SET cb_p += 1
+                            END ELSE BEGIN
+                              SET cb_p_done = cb_p
+                              SET cb_p = cb_len + 1
+                            END
+                          END
+                          PATCH_IF cb_p > cb_len BEGIN SET cb_p = cb_p_done END
+                          SET cb_found_tok = 0
+                          PATCH_IF cb_p < cb_len BEGIN
+                            READ_BYTE cb_p cb_ob
+                            PATCH_IF cb_ob = 40 BEGIN
+                              SET cb_depth = 1
+                              SET cb_p += 1
+                              SET cb_in_q = 0
+                              WHILE cb_p < cb_len AND cb_depth > 0 BEGIN
+                                READ_BYTE cb_p cb_db
+                                PATCH_IF cb_in_q = 1 BEGIN
+                                  PATCH_IF cb_db = 92 AND (cb_p + 1) < cb_len BEGIN
+                                    SET cb_p += 2
+                                  END ELSE PATCH_IF cb_db = 34 BEGIN
+                                    SET cb_in_q = 0
+                                    SET cb_p += 1
+                                  END ELSE BEGIN
+                                    SET cb_p += 1
+                                  END
+                                END ELSE PATCH_IF cb_db = 34 BEGIN
+                                  SET cb_in_q = 1
+                                  SET cb_p += 1
+                                END ELSE PATCH_IF cb_db = 40 BEGIN
+                                  SET cb_depth += 1
+                                  SET cb_p += 1
+                                END ELSE PATCH_IF cb_db = 41 BEGIN
+                                  SET cb_depth -= 1
+                                  SET cb_p += 1
+                                END ELSE BEGIN
+                                  SET cb_p += 1
+                                END
+                              END
+                              PATCH_IF cb_depth = 0 BEGIN
+                                SET cb_found_tok = 1
+                                SET cb_tlen = cb_p - cb_ts
+                                READ_ASCII cb_ts cb_tok (cb_tlen)
+                              END
+                            END
+                          END
+                          PATCH_IF cb_found_tok = 1 BEGIN
+                            SPRINT cb_tok_u ~%cb_tok%~
+                            TO_UPPER cb_tok_u
+                            PATCH_IF cb_or_rem > 0 BEGIN
+                              SET cb_or_rem -= 1
+                              PATCH_IF (~%cb_tok_u%~ STRING_MATCHES_REGEXP ~^!GLOBAL([ %TAB%]*"CBR_CHM_NO_BALTH_ALLY"[ %TAB%]*,[ %TAB%]*"GLOBAL"[ %TAB%]*,[ %TAB%]*0[ %TAB%]*)$~) = 0 BEGIN
+                                SET cb_or_cnt -= 1
+                              END ELSE PATCH_IF (~%cb_tok_u%~ STRING_MATCHES_REGEXP ~^GLOBALGT([ %TAB%]*"CONVINCEBALTH"[ %TAB%]*,[ %TAB%]*"GLOBAL"[ %TAB%]*,[ %TAB%]*-?[0-9]+[ %TAB%]*)$~) = 0 BEGIN
+                                SET cbr_balth_unrep = 1
+                                SPRINT cb_or_body ~%cb_or_body%%cb_tok%%LNL%~
+                              END ELSE PATCH_IF (~%cb_tok_u%~ STRING_MATCHES_REGEXP ~^!GLOBALGT([ %TAB%]*"CONVINCEBALTH"[ %TAB%]*,[ %TAB%]*"GLOBAL"[ %TAB%]*,[ %TAB%]*-?[0-9]+[ %TAB%]*)$~) = 0 BEGIN
+                                SET cb_or_cnt += 1
+                                SPRINT cb_or_body ~%cb_or_body%%cb_tok%%LNL%!Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)%LNL%~
+                              END ELSE BEGIN
+                                SPRINT cb_or_body ~%cb_or_body%%cb_tok%%LNL%~
+                              END
+                              PATCH_IF cb_or_rem = 0 BEGIN
+                                SPRINT cb_trig_out ~%cb_trig_out%OR(%cb_or_cnt%)%LNL%%cb_or_body%~
+                                SPRINT cb_or_body ~~
+                              END
+                            END ELSE PATCH_IF (~%cb_tok_u%~ STRING_MATCHES_REGEXP ~^OR([ %TAB%]*[0-9]+[ %TAB%]*)$~) = 0 BEGIN
+                              INNER_PATCH ~%cb_tok_u%~ BEGIN
+                                REPLACE_EVALUATE ~OR([ %TAB%]*\([0-9]+\)[ %TAB%]*)~ BEGIN
+                                  SET cb_or_rem = MATCH1
+                                  SET cb_or_cnt = MATCH1
+                                END ~%MATCH0%~
+                              END
+                              PATCH_IF cb_or_rem > 0 BEGIN
+                                SPRINT cb_or_body ~~
+                              END ELSE BEGIN
+                                SPRINT cb_trig_out ~%cb_trig_out%%cb_tok%%LNL%~
+                              END
+                            END ELSE PATCH_IF (~%cb_tok_u%~ STRING_MATCHES_REGEXP ~^!GLOBALGT([ %TAB%]*"CONVINCEBALTH"[ %TAB%]*,[ %TAB%]*"GLOBAL"[ %TAB%]*,[ %TAB%]*-?[0-9]+[ %TAB%]*)$~) = 0 BEGIN
+                              SPRINT cb_trig_out ~%cb_trig_out%OR(2)%LNL%%cb_tok%%LNL%!Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)%LNL%~
+                            END ELSE PATCH_IF (~%cb_tok_u%~ STRING_MATCHES_REGEXP ~^GLOBALGT([ %TAB%]*"CONVINCEBALTH"[ %TAB%]*,[ %TAB%]*"GLOBAL"[ %TAB%]*,[ %TAB%]*-?[0-9]+[ %TAB%]*)$~) = 0 BEGIN
+                              SPRINT cb_trig_out ~%cb_trig_out%%cb_tok%%LNL%Global("CBR_CHM_NO_BALTH_ALLY","GLOBAL",0)%LNL%~
+                            END ELSE BEGIN
+                              SPRINT cb_trig_out ~%cb_trig_out%%cb_tok%%LNL%~
+                            END
+                          END ELSE BEGIN
+                            SET cb_p = cb_ts + 1
+                          END
+                        END ELSE BEGIN
+                          SET cb_p += 1
+                        END
+                      END
+                    END
+                    PATCH_IF cb_or_rem > 0 BEGIN
+                      SPRINT cb_trig_out ~%cb_trig_out%OR(%cb_or_cnt%)%LNL%%cb_or_body%~
+                    END
+                    SPRINT cb_trig_blk ~%cb_trig_out%~
+                  END
+                END ~~~~~%cb_if_hdr%~%cb_trig_blk%~%cb_after%~~~~~
+              END
+            END
+            WITH
+              DEFAULT
+                SET cbr_balth_err = 1
+            END
+            PATCH_IF cbr_balth_unrep = 1 OR cbr_balth_err = 1 BEGIN
+              DELETE_BYTES 0 BUFFER_LENGTH
+              INSERT_BYTES 0 (STRING_LENGTH ~%cbr_balth_orig%~)
+              WRITE_ASCIIE 0 ~%cbr_balth_orig%~
+            END ELSE PATCH_IF INDEX_BUFFER (CASE_INSENSITIVE ~CBR_CHM_NO_BALTH_ALLY~) >= 0 BEGIN
+              SET cbr_balth_gate_ok = 1
+            END
+          END ELSE BEGIN
+            SET cbr_balth_needs_valid = 1
+          END
         END
       END
     BUT_ONLY
+    ACTION_IF cbr_balth_needs_valid = 1 BEGIN
+      OUTER_SET cbr_balth_chk_err = 0
+      COPY_EXISTING - ~BALTH.DLG~ ~override~
+        PATCH_TRY
+          DECOMPILE_DLG_TO_D
+        WITH
+          DEFAULT
+            SET cbr_balth_chk_err = 1
+        END
+      ACTION_IF cbr_balth_chk_err = 0 BEGIN
+        OUTER_SET cbr_balth_gate_ok = 1
+      END
+    END
+    ACTION_IF cbr_balth_gate_ok = 0 BEGIN
+      PRINT ~Challenge Mode runtime: BALTH.DLG unavailable, unreadable, or contains unsupported OR(N) ConvinceBalth trigger; reporting BlockBalthazarBargain gate unavailable.~
+    END
+  END
+  <<<<<<<< .../cbr-cap.lua
+CBRCAP = {
+  isEet = (%cbr_cap_eet% == 1),
+  isSod = (%cbr_cap_sod% == 1),
+  hasBg2Content = (%cbr_cap_bg2% == 1),
+  hasToBBalthazar = (%cbr_cap_balth% == 1),
+  hasBalthazarGate = (%cbr_balth_gate_ok% == 1),
+  hasSodBridge = (%cbr_cap_sod_bridge% == 1),
+  hasBaeloth = (%cbr_cap_baeloth% == 1),
+  hasStaticStrictPotions330 = (%cbr_cap_static_potions% == 1),
+  hasDragonsHook = (%cbr_cap_dragons% == 1),
+  hasEmotionHook = (%cbr_cap_emotion% == 1),
+  hasStrictPotionsHook = (%cbr_cap_strict_pot_lua% == 1),
+  hasBackTravelHook = (%cbr_cap_ewp_lua% == 1),
+  hasBaelothHook = (%cbr_cap_baeloth_lua% == 1),
+  hasXpCapsConfig = (%cbr_cap_xp_caps% == 1),
+  hasXpCapsPolicy = (%cbr_cap_xp_caps_policy% == 1),
+}
+return CBRCAP
+>>>>>>>>
+  COPY ~.../cbr-cap.lua~ ~override/M_CBRCAP.lua~ EVALUATE_BUFFER
+
+  // ToB ending signal: idempotently replace the owned AR6200 StartEndBios setter
+  // block so CBRCRT can emit the ToB certificate immediately before EndCredits().
+  ACTION_IF FILE_EXISTS_IN_GAME ~AR6200.BCS~ BEGIN
+    OUTER_SET cbr_ar6200_ok = 0
+    COPY_EXISTING ~AR6200.BCS~ ~override~
+      PATCH_IF BUFFER_LENGTH >= 6 BEGIN
+        READ_ASCII 0 cbr_ar6200_sig (2)
+        PATCH_IF ~%cbr_ar6200_sig%~ STRING_EQUAL ~SC~ BEGIN
+          READ_ASCII 0 cbr_ar6200_raw (BUFFER_LENGTH)
+          SPRINT cbr_ar6200_patched ~~
+          SET cbr_ar6200_err = 0
+          PATCH_TRY
+            INNER_PATCH_SAVE cbr_ar6200_patched ~%cbr_ar6200_raw%~ BEGIN
+              DECOMPILE_BCS_TO_BAF
+              SET cbr_p = INDEX_BUFFER (~^IF~ 0)
+              WHILE cbr_p >= 0 BEGIN
+                SET cbr_e = INDEX_BUFFER (~^END~ cbr_p)
+                PATCH_IF cbr_e < cbr_p BEGIN
+                  SET cbr_p = 0 - 1
+                END ELSE BEGIN
+                  SET cbr_l = cbr_e + 3 - cbr_p
+                  READ_ASCII cbr_p cbr_blk (cbr_l)
+                  PATCH_IF (INDEX_BUFFER (CASE_INSENSITIVE ~CEBG_TOB_COMPLETE~) >= 0) BEGIN
+                    SET cbr_has_setter = 0
+                    INNER_PATCH ~%cbr_blk%~ BEGIN
+                      PATCH_IF (INDEX_BUFFER (CASE_INSENSITIVE ~SetGlobal("CEBG_TOB_COMPLETE","GLOBAL",1)~) >= 0) BEGIN
+                        SET cbr_has_setter = 1
+                      END
+                    END
+                    // Only remove or rewrite blocks that actually contain our owned setter action.
+                    // Read-only CEBG_TOB_COMPLETE trigger blocks (including Continue()-only blocks) stay intact.
+                    PATCH_IF cbr_has_setter = 1 BEGIN
+                      SPRINT cbr_blk_orig ~%cbr_blk%~
+                      INNER_PATCH_SAVE cbr_blk_test ~%cbr_blk%~ BEGIN
+                        REPLACE_TEXTUALLY CASE_INSENSITIVE ~^[ %TAB%]*IF[ %TAB%]*%MNL%?%LNL%~ ~~
+                        REPLACE_TEXTUALLY CASE_INSENSITIVE ~^[ %TAB%]*THEN[ %TAB%]*%MNL%?%LNL%~ ~~
+                        REPLACE_TEXTUALLY CASE_INSENSITIVE ~^[ %TAB%]*RESPONSE #[0-9]+[ %TAB%]*%MNL%?%LNL%~ ~~
+                        REPLACE_TEXTUALLY CASE_INSENSITIVE ~^[ %TAB%]*Global("StartEndBios","AR6200",1)[ %TAB%]*%MNL%?%LNL%~ ~~
+                        REPLACE_TEXTUALLY CASE_INSENSITIVE ~^[ %TAB%]*Global("CEBG_TOB_COMPLETE","GLOBAL",0)[ %TAB%]*%MNL%?%LNL%~ ~~
+                        REPLACE_TEXTUALLY CASE_INSENSITIVE ~^[ %TAB%]*SetGlobal("CEBG_TOB_COMPLETE","GLOBAL",1)[ %TAB%]*%MNL%?%LNL%~ ~~
+                        REPLACE_TEXTUALLY CASE_INSENSITIVE ~^[ %TAB%]*Continue()[ %TAB%]*%MNL%?%LNL%~ ~~
+                        REPLACE_TEXTUALLY CASE_INSENSITIVE ~^[ %TAB%]*END[ %TAB%]*$~ ~~
+                        REPLACE_TEXTUALLY ~[ %TAB%%MNL%%LNL%]~ ~~
+                        SET cbr_rem_len = BUFFER_LENGTH
+                      END
+                      PATCH_IF cbr_rem_len = 0 BEGIN
+                        DELETE_BYTES cbr_p cbr_l
+                        SET cbr_e = cbr_p - 3
+                      END ELSE BEGIN
+                        // Mixed block: remove ONLY our write action so read-only triggers (including inside OR(2)) stay intact.
+                        INNER_PATCH_SAVE cbr_blk ~%cbr_blk%~ BEGIN
+                          REPLACE_TEXTUALLY CASE_INSENSITIVE ~^[ %TAB%]*SetGlobal("CEBG_TOB_COMPLETE","GLOBAL",1)[ %TAB%]*%MNL%?%LNL%~ ~~
+                          SET cbr_fix_loop = 1
+                          WHILE cbr_fix_loop BEGIN
+                            READ_ASCII 0 cbr_prev_b (BUFFER_LENGTH)
+                            REPLACE_TEXTUALLY CASE_INSENSITIVE ~^\([ %TAB%]*RESPONSE #[0-9]+[ %TAB%]*%MNL%?%LNL%\)\([ %TAB%]*\(RESPONSE\|END\)\b\)~ ~\1    Continue()%LNL%\2~
+                            READ_ASCII 0 cbr_cur_b (BUFFER_LENGTH)
+                            PATCH_IF ~%cbr_cur_b%~ STRING_EQUAL ~%cbr_prev_b%~ BEGIN
+                              SET cbr_fix_loop = 0
+                            END
+                          END
+                        END
+                        PATCH_IF NOT (~%cbr_blk%~ STRING_EQUAL ~%cbr_blk_orig%~) BEGIN
+                          DELETE_BYTES cbr_p cbr_l
+                          SET cbr_nl = STRING_LENGTH ~%cbr_blk%~
+                          INSERT_BYTES cbr_p cbr_nl
+                          WRITE_ASCIIE cbr_p ~%cbr_blk%~ (cbr_nl)
+                          SET cbr_e = cbr_p + cbr_nl - 3
+                        END
+                      END
+                    END
+                  END
+                  SET cbr_p = INDEX_BUFFER (~^IF~ (cbr_e + 3))
+                END
+              END
+              COMPILE_BAF_TO_BCS
+            END
+          WITH
+            DEFAULT
+              SET cbr_ar6200_err = 1
+          END
+          PATCH_IF cbr_ar6200_err = 0 BEGIN
+            DELETE_BYTES 0 BUFFER_LENGTH
+            SET cbr_ar6200_newlen = STRING_LENGTH ~%cbr_ar6200_patched%~
+            INSERT_BYTES 0 cbr_ar6200_newlen
+            WRITE_ASCIIE 0 ~%cbr_ar6200_patched%~ (cbr_ar6200_newlen)
+            SET cbr_ar6200_ok = 1
+          END ELSE BEGIN
+            PATCH_PRINT ~Challenge Mode runtime: AR6200.BCS is unreadable (decompile/compile failed); skipping ToB ending signal.~
+          END
+        END ELSE BEGIN
+          PATCH_PRINT ~Challenge Mode runtime: AR6200.BCS is unreadable (unexpected signature); skipping ToB ending signal.~
+        END
+      END ELSE BEGIN
+        PATCH_PRINT ~Challenge Mode runtime: AR6200.BCS is empty or truncated; skipping ToB ending signal.~
+      END
+    BUT_ONLY
+    ACTION_IF cbr_ar6200_ok = 1 BEGIN
+      <<<<<<<< .../cbr-tob-cert-flag.baf
+IF
+  Global("StartEndBios","AR6200",1)
+  Global("CEBG_TOB_COMPLETE","GLOBAL",0)
+THEN
+  RESPONSE #100
+    SetGlobal("CEBG_TOB_COMPLETE","GLOBAL",1)
+    Continue()
+END
+>>>>>>>>
+      EXTEND_TOP ~AR6200.BCS~ ~.../cbr-tob-cert-flag.baf~
+    END
+  END ELSE BEGIN
+    PRINT ~Challenge Mode runtime: AR6200.BCS is absent; ToB ending signal not installed.~
   END
 END

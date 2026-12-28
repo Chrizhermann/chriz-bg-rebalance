@@ -1,0 +1,222 @@
+menu
+{
+    name 'CBRRUN_MENU'
+    align center center
+    modal
+    onOpen ""
+
+    label
+    {
+        area 0 0 980 620
+        mosaic GUIERR6
+    }
+
+    label
+    {
+        area 40 24 900 50
+        text lua "CBRRUN.GetTitleText()"
+        text style "title"
+        text align center center
+    }
+
+    label
+    {
+        area 44 96 430 42
+        text "Chriz Challenge (GOLD)"
+        text style "title"
+        text align center center
+    }
+
+    label
+    {
+        area 44 142 430 96
+        text lua "CBRRUN.GetGoldDescText()"
+        text style "label"
+        text align center center
+    }
+
+    button
+    {
+        name "CBRRUN_GOLD_UNCHARTED"
+        area 64 252 390 48
+        bam GUIOSTCL
+        text lua "CBRRUN.GetUnchartedText()"
+        text style "button"
+        action "CBRRUN.SelectPreset(1, 1)"
+    }
+
+    button
+    {
+        name "CBRRUN_GOLD_CLASSIC"
+        area 64 312 390 48
+        bam GUIOSTCL
+        text lua "CBRRUN.GetClassicText()"
+        text style "button"
+        action "CBRRUN.SelectPreset(1, 2)"
+    }
+
+    label
+    {
+        area 506 96 430 42
+        text "Adventurer's Run (SILVER)"
+        text style "title"
+        text align center center
+    }
+
+    label
+    {
+        area 506 142 430 96
+        text lua "CBRRUN.GetSilverDescText()"
+        text style "label"
+        text align center center
+    }
+
+    button
+    {
+        name "CBRRUN_SILVER_UNCHARTED"
+        area 526 252 390 48
+        bam GUIOSTCL
+        text lua "CBRRUN.GetUnchartedText()"
+        text style "button"
+        clickable lua "CBRRUN.IsSilverAvailable()"
+        action "CBRRUN.SelectPreset(2, 1)"
+    }
+
+    button
+    {
+        name "CBRRUN_SILVER_CLASSIC"
+        area 526 312 390 48
+        bam GUIOSTCL
+        text lua "CBRRUN.GetClassicText()"
+        text style "button"
+        clickable lua "CBRRUN.IsSilverAvailable()"
+        action "CBRRUN.SelectPreset(2, 2)"
+    }
+
+    label
+    {
+        area 64 388 852 40
+        text lua "CBRRUN.GetRandomiserLineText()"
+        text style "label"
+        text align center center
+    }
+
+    button
+    {
+        name "CBRRUN_IRONMAN_TOGGLE"
+        area 120 444 740 44
+        bam GUIOSTCL
+        text lua "CBRRUN.GetIronmanText()"
+        text style "button"
+        action "CBRRUN.ToggleIronman()"
+    }
+
+    button
+    {
+        name "CBRRUN_BACK_BUTTON"
+        on escape
+        area 130 526 200 40
+        bam GUIOSTUL
+        text lua "uiStrings.BACK_BUTTON or 'Back'"
+        text style "button"
+        action "CBRRUN.CancelRunSelection()"
+    }
+
+    button
+    {
+        name "CBRRUN_CUSTOM_LINK"
+        area 370 526 300 40
+        bam GUIOSTCL
+        text lua "CBRRUN.GetCustomLinkText()"
+        text style "button"
+        action "CBRRUN.OpenCustomMenu()"
+    }
+}
+
+menu
+{
+    name 'CBRRUN_CUSTOM_MENU'
+    align center center
+    modal
+    onOpen ""
+
+    label
+    {
+        area 0 0 760 500
+        mosaic GUIERR6
+    }
+
+    label
+    {
+        area 36 22 688 44
+        text "Custom Run"
+        text style "title"
+        text align center center
+    }
+
+    label
+    {
+        area 40 76 680 60
+        text lua "CBRRUN.GetCustomSummaryText()"
+        text style "label"
+        text align center center
+    }
+
+    button
+    {
+        name "CBRRUN_CUSTOM_DIFF"
+        area 110 148 540 44
+        bam GUIOSTCL
+        text lua "CBRRUN.GetCustomDifficultyText()"
+        text style "button"
+        action "CBRRUN.CycleCustomDifficulty()"
+    }
+
+    button
+    {
+        name "CBRRUN_CUSTOM_CIR"
+        area 110 206 540 44
+        bam GUIOSTCL
+        text lua "CBRRUN.GetCustomCirText()"
+        text style "button"
+        action "CBRRUN.ToggleCustomRandomiser('itemRandomiser')"
+    }
+
+    button
+    {
+        name "CBRRUN_CUSTOM_DD"
+        area 110 264 540 44
+        bam GUIOSTCL
+        text lua "CBRRUN.GetDoubleDamageText()"
+        text style "button"
+        action "CBRRUN.ToggleDoubleDamage()"
+    }
+
+    label
+    {
+        area 44 326 672 56
+        text "Individual rule toggles remain adjustable in Options -> Challenge Mode."
+        text style "label"
+        text align center center
+    }
+
+    button
+    {
+        name "CBRRUN_CUSTOM_START"
+        area 130 406 238 44
+        bam GUIOSTUR
+        text "Start Custom Run"
+        text style "button"
+        action "CBRRUN.ConfirmCustomRun()"
+    }
+
+    button
+    {
+        name "CBRRUN_CUSTOM_BACK"
+        area 392 406 238 44
+        bam GUIOSTUL
+        text lua "uiStrings.CANCEL_BUTTON or 'Back'"
+        text style "button"
+        action "CBRRUN.CloseCustomMenu()"
+    }
+}
