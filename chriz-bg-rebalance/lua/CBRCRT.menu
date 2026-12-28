@@ -7,13 +7,25 @@ menu
 
     label
     {
-        area 0 0 700 360
-        mosaic GUIERR6
+        area 0 0 760 400
+        fill 14 16 22 244
     }
 
     label
     {
-        area 36 22 628 46
+        area 0 0 760 400
+        rectangle 4
+    }
+
+    label
+    {
+        area 28 78 704 236
+        rectangle 0
+    }
+
+    label
+    {
+        area 36 18 688 48
         text lua "CBRCRT.GetModalTitle()"
         text style "title"
         text align center center
@@ -21,7 +33,7 @@ menu
 
     label
     {
-        area 42 78 616 206
+        area 48 92 664 208
         text lua "CBRCRT.GetModalBody()"
         text style "label"
         text align center center
@@ -30,7 +42,8 @@ menu
     button
     {
         name "CBRCRT_CLOSE_BTN"
-        area 234 298 232 44
+        on escape
+        area 230 334 300 44
         bam GUIOSTCL
         text lua "uiStrings.CLOSE_BUTTON or 'Close'"
         text style "button"

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.8.22 — 2026-12-29
+
+- **Run Modes & Certificate Modal UI layout fix (`370`, `CBRRUN.menu`, `CBRRUN.lua`, `CBRCRT.menu`, `CBRCRT.lua`):**
+  - Rebuilt `CBRRUN_MENU` and `CBRRUN_CUSTOM_MENU` on native `GUICREDT` (`1024×768`) with `rectangle 0` cards, native `GUIOSTCL` (`300×44`), `GUIOSTUL` (`232×44`), and `GUIOSTUR` (`238×44`) buttons, and native `ROUNDBUT` checkboxes (`frames 0/2`).
+  - Rebuilt `CBRCRT_MENU` with an opaque dark panel (`fill 14 16 22 244`), `rectangle 4` outer border, inner `rectangle 0` body frame, `GUIOSTCL` (`300×44`) Close button, and nil-safe `CBRCRT.GetModalBody()`.
+  - Replaced unsupported `·` (`U+00B7`) middle-dots in `CBRRUN.lua` with ASCII `|` separators so BG2:EE bitmap fonts render zero missing-glyph boxes.
+  - Popped `CBRRUN_MENU` when opening `CBRRUN_CUSTOM_MENU` and restored it cleanly on `BackFromCustomMenu()` so background menu text never bleeds behind *Custom Run*.
+  - Added automated `.menu` asset-size, bitmap-glyph, and menu-stack regression tests in `tests/test_run_modes_and_certificates.py`.
+
 ## v0.8.21 — 2026-12-28
 
 - **Choose Your Run, Honestman Ironman & Run Certificates (`370`, `CBRCHM.lua`, `CBRIRN.lua`, `CBRRUN.lua`/`CBRRUN.menu`, `CBRCRT.lua`/`CBRCRT.menu`):**

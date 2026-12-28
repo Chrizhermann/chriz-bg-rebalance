@@ -7663,6 +7663,74 @@ class RunModesAndCertificatesTests(unittest.TestCase):
                         _ckpt23(irn_d2, pd2, 50, td4, b"d5")
                         self.assertEqual(5, pd2["activeSnapshotSeq"])
 
+    def test_ui_menus_native_bounds_no_middledot_and_custom_stack(self):
+        import re as _re
+        lua_dir = Path(__file__).resolve().parent.parent / "chriz-bg-rebalance" / "lua"
+        # BG2:EE bitmap fonts lack U+00B7 (renders as empty box []).
+        for p in sorted(list(lua_dir.glob("*.lua")) + list(lua_dir.glob("*.menu"))):
+            text = p.read_text(encoding="utf-8")
+            self.assertNotIn("\u00b7", text, f"Unsupported U+00B7 middle-dot found in {p.name}")
+
+        limits = {
+            ("mosaic", "GUIERR6"): (657, 234),
+            ("mosaic", "GUIERR7"): (900, 234),
+            ("mosaic", "GUICREDT"): (1024, 768),
+            ("bam", "GUIOSTCL"): (304, 48),
+            ("bam", "GUIOSTUL"): (240, 48),
+            ("bam", "GUIOSTUR"): (240, 48),
+        }
+        for name in ("CBRRUN.menu", "CBRCRT.menu"):
+            src = (lua_dir / name).read_text(encoding="utf-8")
+            for block in _re.finditer(r"\{([^{}]+)\}", src):
+                body = block.group(1)
+                area_m = _re.search(r"\barea\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)", body)
+                if not area_m:
+                    continue
+                _, _, w, h = (int(x) for x in area_m.groups())
+                for kind in ("mosaic", "bam"):
+                    asset_m = _re.search(rf"\b{kind}\s+['\"]?([A-Za-z0-9_]+)['\"]?", body)
+                    if asset_m:
+                        asset = asset_m.group(1).upper()
+                        key = (kind, asset)
+                        if key in limits:
+                            max_w, max_h = limits[key]
+                            if asset == "GUICREDT":
+                                self.assertEqual((1024, 768), (w, h), f"{name}: {asset} must be 1024x768, got {w}x{h}")
+                            else:
+                                self.assertLessEqual(w, max_w, f"{name}: {asset} width {w} > {max_w}")
+                                self.assertLessEqual(h, max_h, f"{name}: {asset} height {h} > {max_h}")
+
+        # OpenCustomMenu pops CBRRUN_MENU to avoid bleed-through; BackFromCustomMenu restores it.
+        env = _make_runtime()
+        run = env["run"]
+        run.OpenMainMenu()
+        self.assertIn("CBRRUN_MENU", env["menu_stack"])
+        run.ToggleIronman()
+        self.assertEqual(1, run["_state"]["ironman"])
+        run.OpenCustomMenu()
+        self.assertNotIn("CBRRUN_MENU", env["menu_stack"])
+        self.assertIn("CBRRUN_CUSTOM_MENU", env["menu_stack"])
+        run.BackFromCustomMenu()
+        self.assertNotIn("CBRRUN_CUSTOM_MENU", env["menu_stack"])
+        self.assertIn("CBRRUN_MENU", env["menu_stack"])
+        self.assertEqual(1, run["_state"]["ironman"])
+        # CloseCustomMenu stays non-reopening (used by ConfirmCustomRun / CancelRunSelection).
+        run.OpenCustomMenu()
+        run.CloseCustomMenu()
+        self.assertNotIn("CBRRUN_CUSTOM_MENU", env["menu_stack"])
+        self.assertNotIn("CBRRUN_MENU", env["menu_stack"])
+        # ROUNDBUT frames and nil-safe CBRCRT.GetModalBody().
+        self.assertEqual(2, run.GetIronmanToggleFrame())
+        self.assertEqual(2, run.GetCustomCirToggleFrame())
+        self.assertEqual(0, run.GetDoubleDamageToggleFrame())
+        run.ToggleDoubleDamage()
+        self.assertEqual(2, run.GetDoubleDamageToggleFrame())
+        crt = env["crt"]
+        env["lua"].execute('CBRCRT._state.lastCert = { title = "Gold", campaignLabel = "BG1" }')
+        body = str(crt.GetModalBody())
+        self.assertIn("Charname", body)
+        self.assertIn("Deaths: 0", body)
+
 
 if __name__ == "__main__":
     unittest.main()
