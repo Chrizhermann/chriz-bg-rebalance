@@ -487,7 +487,7 @@ function CBRRUN.DisarmCirForRun()
     if flpr.SourceGate and type(flpr.SourceGate.reset) == "function" then
         pcall(flpr.SourceGate.reset, flpr.SourceGate)
     end
-    -- When Classic is chosen from the CHARGEN_DIFFICULTY fallback after AcceptCharacter
+    -- When Classic is chosen from the CHARGEN_DIFFICULTY fallback after character acceptance
     -- already committed flpr_state=2, clear the CIR globals so restore() sees INACTIVE.
     _setGlobalInt("flpr_state", 0)
     _setGlobalInt("flpr_seed", 0)
@@ -696,23 +696,24 @@ function CBRRUN.ConfirmCustomRun()
     return selection
 end
 
-function CBRRUN._launchFromDifficultyScreen()
+local function _venture()
     local st = CBRRUN._state
+    -- LeUI uses "not fromMultiPlayer" and never sets fromSinglePlayer.
+    local fn = st.spVentureFn
+    if _G.fromMultiPlayer then fn = st.mpVentureFn end
+    if type(fn) ~= "function" then return false end
+    local ok, result = pcall(fn)
+    return ok and result ~= false
+end
+
+function CBRRUN._launchFromDifficultyScreen()
     local onDiff = false
     if type(_G.Infinity_IsMenuOnStack) == "function" then
         local ok, v = pcall(_G.Infinity_IsMenuOnStack, "CHARGEN_DIFFICULTY")
         onDiff = ok and (v ~= nil and v ~= false and v ~= 0)
     end
     if not onDiff then return false end
-    st.pendingLaunchPhase = "entering_world"
-    if _G.fromMultiPlayer and type(st.mpVentureFn) == "function" then
-        local ok, res = pcall(st.mpVentureFn)
-        return ok == true and res ~= false
-    elseif _G.fromSinglePlayer and type(st.spVentureFn) == "function" then
-        local ok, res = pcall(st.spVentureFn)
-        return ok == true and res ~= false
-    end
-    return false
+    return _venture()
 end
 
 function CBRRUN.ClearPendingForLoad()
@@ -1087,13 +1088,18 @@ local function _isButtonItem(item)
     return false
 end
 
-local function _itemTextRaw(item)
+local function _itemTextRaw(item, evaluate)
     local okV, v = pcall(function()
         if type(_G.EEex_Menu_GetItemVariant) == "function" and item.text and item.text.text then
             return _G.EEex_Menu_GetItemVariant(item.text.text)
         end
         return nil
     end)
+    if okV and evaluate and type(v) == "function" then
+        local ok, text = pcall(v)
+        if ok and type(text) == "string" then return text end
+        return nil
+    end
     if okV and v ~= nil then
         if type(v) == "string" then return v end
         if type(v) == "number" then return tostring(v) end
@@ -1154,118 +1160,163 @@ local function _wrapMenuOnOpen(menuName, menu, hookFn)
     _G.EEex_Menu_SetItemFunction(ref, function(...)
         local res
         if type(origOpen) == "function" then res = origOpen(...) end
-        pcall(hookFn)
+        pcall(hookFn, menuName)
         return res
     end)
     CBRRUN._wrappedKeys[key] = true
     return true
 end
 
--- Hooks START_SP, CONNECTION, CHARGEN_DIFFICULTY, PARTY_CREATION, MULTIPLAYER
--- and START using native linked-list traversal and external hook bookkeeping.
+local buttonRoles = {
+    NEW_GAME_BUTTON = "new", ["New solo game"] = "new", IMPORT_GAME_BUTTON = "import",
+    LOAD_GAME_BUTTON = "clear", LOAD_BUTTON = "clear", CONTINUE_BUTTON = "clear",
+    PREGENERATE_BUTTON = "clear",
+}
+
+local namedButtons = {
+    START_SP = { rgmainmenubuttonnew3 = "new", rgmainmenubuttonnew1x = "new",
+        rgmainmenubuttonnew2 = "import" },
+    START = { rgmainmenubutton1 = "clear", rgmainmenubutton3 = "clear",
+        MenuButton1 = "clear", MenuButton2 = "new", MenuButton3 = "clear", MenuButton4x = "import" },
+}
+
+local function _localizedRoles()
+    local roles = {}
+    local function add(text, role)
+        if type(text) == "number" and type(_G.Infinity_FetchString) == "function" then
+            local ok, fetched = pcall(_G.Infinity_FetchString, text)
+            text = ok and fetched or nil
+        end
+        if type(text) == "string" and text:find("%S") then
+            -- Don't guess if a translator uses one placeholder for unrelated controls.
+            if roles[text] and roles[text] ~= role then roles[text] = false
+            elseif roles[text] == nil then roles[text] = role end
+        end
+    end
+    for token, role in pairs(buttonRoles) do
+        for _, resolver in ipairs({ "rgString", "getUiString", "t" }) do
+            if type(_G[resolver]) == "function" then
+                local ok, text = pcall(_G[resolver], token)
+                if ok then add(text, role) end
+            end
+        end
+        if type(_G.uiStrings) == "table" then add(_G.uiStrings[token], role) end
+    end
+    return roles
+end
+
+local function _buttonRole(menuName, item, cache)
+    local name = _itemName(item)
+    -- Infinity UI++ labels the submenu transition just like its actual launch button.
+    if menuName == "START" and name == "rgmainmenubutton2" then return nil end
+    local names = namedButtons[menuName]
+    if names and names[name] then return names[name] end
+    local text = _itemTextRaw(item, true)
+    if buttonRoles[text] then return buttonRoles[text] end
+    -- EET also resolves static text tokens to localized strings before EEex sees them.
+    if text then
+        cache.labels = cache.labels or _localizedRoles()
+        return cache.labels[text]
+    end
+end
+
+local function _askBeforeLaunch(origFn)
+    return function(...)
+        local args, nargs = { ... }, select("#", ...)
+        local st = CBRRUN._state
+        st.openedFromDiffFallback = false
+        st.pendingLaunchFn = function()
+            return origFn((unpack or table.unpack)(args, 1, nargs))
+        end
+        if not CBRRUN.OpenMainMenu() then
+            st.pendingLaunchFn = nil
+            return origFn(...)
+        end
+    end
+end
+
+local function _clearBeforeAction(origFn)
+    return function(...)
+        CBRRUN.ClearPendingForLoad()
+        return origFn(...)
+    end
+end
+
+-- The EET and Infinity UI++ comparators can order both DEFAULT and a BG
+-- voice before each other. LuaJIT then aborts the sound list during import.
+local function _installSoundOrder()
+    local compare = _G.compareCustomSound
+    if type(compare) ~= "function" or compare == CBRRUN._soundOrder then return end
+    CBRRUN._soundOrder = function(a, b)
+        if a.sound == "DEFAULT" or b.sound == "DEFAULT" then
+            return a.sound == "DEFAULT" and b.sound ~= "DEFAULT"
+        end
+        return compare(a, b)
+    end
+    _G.compareCustomSound = CBRRUN._soundOrder
+end
+
+local function _onChargenOpen()
+    -- A fresh start need not destroy an earlier game before showing CHARGEN.
+    local st = CBRRUN._state
+    if st.pendingLaunchPhase == "starting" then st.pendingLaunchPhase = "in_chargen" end
+end
+
+local function _onStartOpen(menuName)
+    -- Infinity UI++ on EET returns early on the first campaign selection.
+    -- Its first frame already uses this skin index in the button expressions.
+    if menuName == "START" and type(_G.rgString) == "function" and _G.rgGameEngine == 4
+        and _G.RgUISkin == nil and type(_G.Infinity_GetINIValue) == "function" then
+        local ok, skin = pcall(_G.Infinity_GetINIValue, "Game Options", "RgUISkin", 0)
+        if ok then _G.RgUISkin = skin end
+    end
+    if CBRRUN._state.pendingLaunchPhase ~= "starting" then
+        CBRRUN.ClearPendingForLoad()
+    end
+end
+
 function CBRRUN.InstallMenuHooks()
     if type(_G.EEex_Menu_Find) ~= "function" then return false end
     CBRRUN.InstallCirLifecycleWrappers()
+    _installSoundOrder()
 
-    -- Backing out to START or START_SP always clears any abandoned New Game selection.
-    local startMenu = _G.EEex_Menu_Find("START")
-    if startMenu then
-        _wrapMenuOnOpen("START", startMenu, function()
-            CBRRUN.ClearPendingForLoad()
-        end)
-        for idx, item in ipairs(_iterMenuItems(startMenu)) do
-            if _isButtonItem(item) and _itemTextRaw(item) == "CONTINUE_BUTTON" then
-                _replaceItemAction("START", item, idx, function(origFn)
-                    return function(...)
-                        CBRRUN.ClearPendingForLoad()
-                        return origFn(...)
-                    end
-                end)
-            end
-        end
-        CBRRUN._state.hookedMenus["START"] = true
-    end
-
-    for _, loadMenuName in ipairs({ "LOAD", "LOAD_GAME" }) do
-        local lm = _G.EEex_Menu_Find(loadMenuName)
-        if lm then
-            _wrapMenuOnOpen(loadMenuName, lm, function()
-                CBRRUN.ClearPendingForLoad()
-            end)
-            CBRRUN._state.hookedMenus[loadMenuName] = true
-        end
-    end
-
-    -- Pre-capture interception: ask "Choose Your Run" BEFORE CIR's begin_new_game runs.
-    local startSp = _G.EEex_Menu_Find("START_SP")
-    if startSp then
-        _wrapMenuOnOpen("START_SP", startSp, function()
-            CBRRUN.ClearPendingForLoad()
-        end)
-        for idx, item in ipairs(_iterMenuItems(startSp)) do
-            if _isButtonItem(item) then
-                local txt = _itemTextRaw(item)
-                if txt == "NEW_GAME_BUTTON" or txt == "IMPORT_GAME_BUTTON" then
-                    _replaceItemAction("START_SP", item, idx, function(origFn)
-                        return function(...)
-                            local args = { ... }
-                            local nargs = select("#", ...)
-                            CBRRUN._state.pendingLaunchFn = function()
-                                return origFn((unpack or table.unpack)(args, 1, nargs))
-                            end
-                            if not CBRRUN.OpenMainMenu() then
-                                local fn = CBRRUN._state.pendingLaunchFn
-                                CBRRUN._state.pendingLaunchFn = nil
-                                if type(fn) == "function" then return fn() end
-                            end
-                        end
-                    end)
-                elseif txt == "LOAD_GAME_BUTTON" then
-                    _replaceItemAction("START_SP", item, idx, function(origFn)
-                        return function(...)
-                            CBRRUN.ClearPendingForLoad()
-                            return origFn(...)
-                        end
-                    end)
-                end
-            end
-        end
-        CBRRUN._state.hookedMenus["START_SP"] = true
-    end
-
-    for _, connMenuName in ipairs({ "CONNECTION", "CONNECTION_NEWORSAVED" }) do
-        local conn = _G.EEex_Menu_Find(connMenuName)
-        if conn then
-            for idx, item in ipairs(_iterMenuItems(conn)) do
+    local st, cache = CBRRUN._state, {}
+    -- Dragonspear redirects START_SP to START. Its actionless stub must not
+    -- suppress the real buttons. Keep the result across repeat installations.
+    for _, menuName in ipairs({ "START_SP", "START", "CONNECTION", "CONNECTION_NEWORSAVED" }) do
+        local menu = _G.EEex_Menu_Find(menuName)
+        if menu then
+            local isStart = menuName == "START_SP" or menuName == "START"
+            if isStart then _wrapMenuOnOpen(menuName, menu, _onStartOpen) end
+            for idx, item in ipairs(_iterMenuItems(menu)) do
                 if _isButtonItem(item) then
-                    local txt = _itemTextRaw(item)
-                    if txt == "NEW_GAME_BUTTON" then
-                        _replaceItemAction(connMenuName, item, idx, function(origFn)
-                            return function(...)
-                                local args = { ... }
-                                local nargs = select("#", ...)
-                                CBRRUN._state.openedFromDiffFallback = false
-                                CBRRUN._state.pendingLaunchFn = function()
-                                    return origFn((unpack or table.unpack)(args, 1, nargs))
-                                end
-                                if not CBRRUN.OpenMainMenu() then
-                                    local fn = CBRRUN._state.pendingLaunchFn
-                                    CBRRUN._state.pendingLaunchFn = nil
-                                    if type(fn) == "function" then return fn() end
-                                end
-                            end
-                        end)
-                    elseif txt == "LOAD_BUTTON" or txt == "LOAD_GAME_BUTTON" then
-                        _replaceItemAction(connMenuName, item, idx, function(origFn)
-                            return function(...)
-                                CBRRUN.ClearPendingForLoad()
-                                return origFn(...)
-                            end
-                        end)
+                    local role = _buttonRole(menuName, item, cache)
+                    if role == "clear" then
+                        _replaceItemAction(menuName, item, idx, _clearBeforeAction)
+                    elseif (role == "new" or (isStart and role == "import"))
+                        and (menuName ~= "START" or not st.hasSpLaunch) then
+                        local installed = _replaceItemAction(menuName, item, idx, _askBeforeLaunch)
+                        if installed and menuName == "START_SP" and role == "new" then
+                            st.hasSpLaunch = true
+                        end
                     end
                 end
             end
-            CBRRUN._state.hookedMenus[connMenuName] = true
+            st.hookedMenus[menuName] = true
+        end
+    end
+
+    local chargen = _G.EEex_Menu_Find("CHARGEN")
+    if chargen then
+        _wrapMenuOnOpen("CHARGEN", chargen, _onChargenOpen)
+        st.hookedMenus.CHARGEN = true
+    end
+
+    for _, name in ipairs({ "LOAD", "LOAD_GAME" }) do
+        local menu = _G.EEex_Menu_Find(name)
+        if menu then
+            _wrapMenuOnOpen(name, menu, CBRRUN.ClearPendingForLoad)
+            st.hookedMenus[name] = true
         end
     end
 
@@ -1274,8 +1325,9 @@ function CBRRUN.InstallMenuHooks()
         _wrapMenuOnOpen("CHARGEN_DIFFICULTY", diffMenu, function()
             local sel = CBRRUN._state.pendingSelection
             if sel then
-                -- Player already picked Run Mode before chargen; preselect exact EET row.
+                -- Reuse the UI's own SP or MP action, including its normal menu pops.
                 _G.currentDifficulty = sel.chargenDifficulty
+                _venture()
             else
                 -- Direct fallback if difficulty screen was entered without START_SP/CONNECTION.
                 CBRRUN._state.openedFromDiffFallback = true
@@ -1286,8 +1338,8 @@ function CBRRUN.InstallMenuHooks()
         end)
         for idx, item in ipairs(_iterMenuItems(diffMenu)) do
             if _isButtonItem(item) then
-                local spOnly = (_evalEnabledFlag(item, true, false) == true) and (_evalEnabledFlag(item, false, true) == false)
-                local mpOnly = (_evalEnabledFlag(item, false, true) == true) and (_evalEnabledFlag(item, true, false) == false)
+                local sp, mp = _evalEnabledFlag(item, true, false), _evalEnabledFlag(item, false, true)
+                local spOnly, mpOnly = sp == true and mp == false, mp == true and sp == false
                 if spOnly or mpOnly then
                     _replaceItemAction("CHARGEN_DIFFICULTY", item, idx, function(origFn)
                         local function wrapped(...)
@@ -1345,6 +1397,9 @@ end
 function CBRRUN.ResetHooks()
     CBRRUN._state.menusLoaded = false
     CBRRUN._state.hookedMenus = {}
+    CBRRUN._state.hasSpLaunch = false
+    CBRRUN._state.spVentureFn = nil
+    CBRRUN._state.mpVentureFn = nil
     CBRRUN._wrappedKeys = {}
 end
 

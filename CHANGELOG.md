@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.8.23 — 2026-12-30
+
+- **Choose Your Run (component 370)** now opens on the actual New Game or Import action in the default and SoD-style EET menus, LeUI, Infinity UI++ and Dragonspear UI++. Opening a submenu leaves the choice for the next click. Multiplayer New Game uses the same picker.
+- Gold, Silver and Custom carry the chosen difficulty through character creation. The game uses the menu's own Venture Forth or multiplayer Done action automatically. A UI that reaches the difficulty screen without a choice still offers the picker there.
+- Fixed a first-frame skin error in Infinity UI++ on EET and a voice list sorting error when importing a character.
+- Load, Continue, character pre-generation and returning to the start screen after abandoning character creation clear the previous choice.
+
 ## v0.8.22 — 2026-12-29
 
 - **Run Modes & Certificate Modal UI layout fix (`370`, `CBRRUN.menu`, `CBRRUN.lua`, `CBRCRT.menu`, `CBRCRT.lua`):**

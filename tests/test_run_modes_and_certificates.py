@@ -608,6 +608,299 @@ class RunModesAndCertificatesTests(unittest.TestCase):
         self.assertTrue(len(samples) >= 30)
         self.assertTrue(all(v == 1 for v in samples), samples)
 
+    def _start_menus(self, layout):
+        env = _make_runtime()
+        env["lua"].execute("""
+            uiItemType = { ITEM_BUTTON = 1 }
+            menus, calls = {}, {}
+            function EEex_Menu_Find(n) return menus[n] end
+            function EEex_Menu_GetItemFunction(r) return r.fn end
+            function EEex_Menu_SetItemFunction(r, f) r.fn = f end
+            function EEex_Menu_GetItemVariant(v) return v.value end
+            function button(label, name, enabled, action)
+                return { type = 1, name = {get = function() return name end},
+                    text = {text = {value = label}},
+                    reference_enabled = enabled and {fn = enabled},
+                    reference_action = {fn = action or function(...)
+                        table.insert(calls, {name = name, diff = currentDifficulty,
+                            argc = select("#", ...), last = select(3, ...)})
+                        return name
+                    end} }
+            end
+            function menu(name, ...)
+                local items = {...}
+                for i, item in ipairs(items) do item.next = items[i+1] end
+                menus[name] = {items = items[1], list = items,
+                    reference_onOpen = {fn = function()
+                        if name == "CHARGEN_DIFFICULTY" then currentDifficulty = 3 end
+                    end}}
+            end
+            function open(name)
+                Infinity_PushMenu(name)
+                menus[name].reference_onOpen.fn()
+            end
+            function click(name, i)
+                return menus[name].list[i].reference_action.fn(1, nil, 3)
+            end
+            function difficulty(leui)
+                local sp = function() return fromSinglePlayer end
+                if leui then sp = function() return not fromMultiPlayer end end
+                menu("CHARGEN_DIFFICULTY", button(15416, "Back"),
+                     button("VENTURE_FORTH", "SP", sp), button(11973, "MP",
+                     function() return fromMultiPlayer end))
+            end
+        """ + layout + """
+            assert(CBRRUN.InstallMenuHooks())
+            assert(CBRRUN.InstallMenuHooks())
+        """)
+        return env
+
+    def test_stock_and_sod_style_submenu_and_abandoned_launches(self):
+        env = self._start_menus("""
+            menu("START", button("SINGLEPLAYER_BUTTON", "sub", nil, function() open("START_SP") end),
+                button("NEW_GAME_BUTTON", "alternate-sub"))
+            menu("START_SP", button("NEW_GAME_BUTTON", "launch"), button("IMPORT_GAME_BUTTON", "import"))
+        """)
+        g, run = env["g"], env["run"]
+        g.click("START", 1)
+        self.assertEqual({"START_SP"}, env["menu_stack"])
+        self.assertEqual("alternate-sub", g.click("START", 2))
+        for idx, name in enumerate(("launch", "import"), 1):
+            g.click("START_SP", idx)
+            self.assertIn("CBRRUN_MENU", env["menu_stack"])
+            self.assertEqual(idx, len(g.calls))
+            run.SelectPreset(2, 2)
+            event = g.calls[idx + 1]
+            self.assertEqual((name, 3, 3), (event.name, event.argc, event.last))
+            for menu in ("START", "START_SP"):
+                g.open(menu)
+                self.assertEqual("starting", run._state.pendingLaunchPhase)
+                self.assertIsNotNone(run.PeekPendingSelection())
+            run.OnGameDestroyed()
+            self.assertEqual("in_chargen", run._state.pendingLaunchPhase)
+            g.open(("START", "START_SP")[idx-1])
+            self.assertIsNone(run.PeekPendingSelection())
+            self.assertFalse(run._state.classicBypass)
+        for menu in ("START", "START_SP"):
+            run._state.pendingSelection = env["lua"].table()
+            run._state.pendingLaunchPhase = None
+            g.open(menu)
+            self.assertIsNone(run.PeekPendingSelection())
+
+    def test_eet_engine_resolves_static_tokens_before_the_hook_runs(self):
+        env = self._start_menus("""
+            local labels = {NEW_GAME_BUTTON = "NEUES SPIEL", IMPORT_GAME_BUTTON = "IMPORT",
+                LOAD_GAME_BUTTON = "SPIEL LADEN", PREGENERATE_BUTTON = "CHARAKTER ERSTELLEN",
+                CONTINUE_BUTTON = "WEITER", LOAD_BUTTON = "LADEN"}
+            function getUiString(k) return labels[k] end
+            menu("START", button("EINZELSPIELER", "sub"), button("WEITER", "continue"))
+            menu("START_SP", button("NEUES SPIEL", "new"), button("IMPORT", "import"),
+                button("SPIEL LADEN", "load"), button("CHARAKTER ERSTELLEN", "pregen"))
+            menu("CONNECTION_NEWORSAVED", button("NEUES SPIEL", "mp"), button("LADEN", "load"))
+        """)
+        g, run = env["g"], env["run"]
+        self.assertTrue(run._state.hasSpLaunch)
+        self.assertEqual("sub", g.click("START", 1))
+        for host, i in (("START_SP", 1), ("START_SP", 2), ("CONNECTION_NEWORSAVED", 1)):
+            g.click(host, i)
+            self.assertIn("CBRRUN_MENU", env["menu_stack"])
+            run.CancelRunSelection()
+        for host, i in (("START", 2), ("START_SP", 3), ("START_SP", 4), ("CONNECTION_NEWORSAVED", 2)):
+            run._state.pendingSelection = env["lua"].table()
+            g.click(host, i)
+            self.assertIsNone(run.PeekPendingSelection())
+            self.assertNotIn("CBRRUN_MENU", env["menu_stack"])
+
+    def test_abandon_chargen_even_without_game_destruction(self):
+        for destination in ("START", "START_SP"):
+            env = self._start_menus("""
+                menu("START")
+                menu("START_SP", button("NEW_GAME_BUTTON", "new", nil, function()
+                    open("START")
+                    assert(CBRRUN._state.pendingSelection)
+                    open("CHARGEN")
+                end))
+                menu("CHARGEN")
+            """)
+            g, run = env["g"], env["run"]
+            g.click("START_SP", 1)
+            run.SelectPreset(2, 2)
+            self.assertEqual("in_chargen", run._state.pendingLaunchPhase)
+            g.open(destination)
+            self.assertIsNone(run.PeekPendingSelection())
+            self.assertIsNone(run._state.pendingLaunchPhase)
+            self.assertFalse(run._state.classicBypass)
+
+    def test_first_eet_skin_frame_and_import_sound_order(self):
+        env = self._start_menus("""
+            function rgString(key) return key end
+            rgGameEngine = 4
+            function Infinity_GetINIValue(section, key, default)
+                assert(section == "Game Options" and key == "RgUISkin" and default == 0)
+                return 2
+            end
+            menu("START", button("NEW_GAME_BUTTON", "rgmainmenubutton2"))
+            function compareCustomSound(a,b)
+                if a.sound == "DEFAULT" then return b.sound ~= "DEFAULT" end
+                return a.sound < b.sound
+            end
+        """)
+        env["lua"].execute("""
+            open("START")
+            assert(RgUISkin == 2)
+            RgUISkin = 3
+            open("START")
+            assert(RgUISkin == 3)
+            local voices = {{sound="BGFeml1"}, {sound="DEFAULT"}, {sound="BGFeml2"}, {sound="DEFAULT"}}
+            assert(not compareCustomSound(voices[1], voices[2]))
+            assert(not compareCustomSound(voices[2], voices[4]))
+            table.sort(voices, compareCustomSound)
+            assert(voices[1].sound == "DEFAULT" and voices[2].sound == "DEFAULT")
+            assert(voices[3].sound == "BGFeml1" and voices[4].sound == "BGFeml2")
+        """)
+
+    def test_infinity_ui_function_labels_and_submenu_exclusion(self):
+        env = self._start_menus("""
+            function rgString(key) return "^$" .. key .. " localized" end
+            function label(key) return function() return rgString(key) end end
+            menu("START", button(label("NEW_GAME_BUTTON"), "rgmainmenubutton2", nil,
+                function() open("START_SP") end), button(nil, "rgmainmenubutton1"),
+                button(nil, "rgmainmenubutton3"))
+            menu("START_SP", button(label("NEW_GAME_BUTTON"), "rgmainmenubuttonnew3"),
+                button(label("IMPORT_GAME_BUTTON"), "rgmainmenubuttonnew2"),
+                button(label("New solo game"), "rgmainmenubuttonnew1x"),
+                button(label("New solo game"), "unnamed"), button(label("TUTORIAL_BUTTON"), "tutorial"))
+            menu("CONNECTION_NEWORSAVED", button(label("NEW_GAME_BUTTON"), "host"),
+                button(label("LOAD_BUTTON"), "load"))
+        """)
+        g, run = env["g"], env["run"]
+        g.click("START", 1)
+        self.assertEqual({"START_SP"}, env["menu_stack"])
+        for menu, idx, expected in [
+            ("START_SP", 1, "rgmainmenubuttonnew3"), ("START_SP", 2, "rgmainmenubuttonnew2"),
+            ("START_SP", 3, "rgmainmenubuttonnew1x"), ("START_SP", 4, "unnamed"),
+            ("CONNECTION_NEWORSAVED", 1, "host"),
+        ]:
+            before = len(g.calls)
+            g.click(menu, idx)
+            self.assertIn("CBRRUN_MENU", env["menu_stack"])
+            self.assertEqual(before, len(g.calls))
+            run.SelectPreset(1, 2)
+            self.assertEqual(expected, g.calls[before + 1].name)
+            run.ClearPendingForLoad()
+        self.assertEqual("tutorial", g.click("START_SP", 5))
+        for menu, idx in (("START", 2), ("START", 3), ("CONNECTION_NEWORSAVED", 2)):
+            run._state.pendingSelection = env["lua"].table()
+            g.click(menu, idx)
+            self.assertIsNone(run.PeekPendingSelection())
+        # Even if the submenu isn't loaded yet, the transition must stay untouched.
+        g.menus["START_SP"] = None
+        run.ResetHooks()
+        run.InstallMenuHooks()
+        self.assertIsNone(run._state.pendingLaunchFn)
+        env["lua"].execute('menu("START_SP"); click("START", 1)')
+        self.assertNotIn("CBRRUN_MENU", env["menu_stack"])
+
+    def test_dragonspear_actionless_stub_and_non_launch_buttons(self):
+        env = self._start_menus("""
+            local stub = button("NEW_GAME_BUTTON", "MenuButton2SP")
+            stub.reference_action.fn = nil
+            local missing = button("NEW_GAME_BUTTON", "missing")
+            missing.reference_action = nil
+            menu("START_SP", stub, missing, button("IMPORT_GAME_BUTTON", "unused"),
+                 button("PREGENERATE_BUTTON", "pregen"), button("LOAD_BUTTON", "load"),
+                 button("LOAD_GAME_BUTTON", "loadgame"), button("CONTINUE_BUTTON", "continue"))
+            menu("START", button("NEW_GAME_BUTTON", "MenuButton2"), button(nil, "MenuButton4x"),
+                button(nil, "MenuButton3"), button(nil, "MenuButton1"),
+                button("PREGENERATE_BUTTON", "pregen"), button("LOAD_BUTTON", "load"))
+        """)
+        run, g = env["run"], env["g"]
+        for idx, name in ((1, "MenuButton2"), (2, "MenuButton4x")):
+            g.click("START", idx)
+            self.assertIn("CBRRUN_MENU", env["menu_stack"])
+            run.SelectPreset(2, 2)
+            self.assertEqual(name, g.calls[idx].name)
+        for menu, start in (("START", 3), ("START_SP", 4)):
+            for i in range(start, start + 4):
+                run._state.pendingSelection = env["lua"].table()
+                run._state.pendingLaunchPhase = "starting"
+                self.assertTrue(g.click(menu, i))
+                self.assertIsNone(run.PeekPendingSelection())
+                self.assertIsNone(run._state.pendingLaunchPhase)
+                self.assertNotIn("CBRRUN_MENU", env["menu_stack"])
+
+    def test_localized_roles_handle_missing_and_throwing_callbacks(self):
+        env = self._start_menus("""
+            function rgString() error("unavailable") end
+            function getUiString(key) if key == "NEW_GAME_BUTTON" then return "Neues Spiel" end end
+            function t(key) if key == "IMPORT_GAME_BUTTON" then return "Importieren" end end
+            uiStrings.LOAD_BUTTON = 123
+            function Infinity_FetchString(n) if n == 123 then return "Laden" end end
+            menu("CONNECTION", button(function() return "Neues Spiel" end, "mp"),
+                button(function() return "Laden" end, "load"),
+                button(function() error("not ready") end, "error"), button(function() end, "empty"))
+            menu("START_SP", button(function() return "Importieren" end, "import"))
+        """)
+        g, run = env["g"], env["run"]
+        for menu in ("CONNECTION", "START_SP"):
+            g.click(menu, 1)
+            self.assertIn("CBRRUN_MENU", env["menu_stack"])
+            run.CancelRunSelection()
+        run._state.pendingSelection = env["lua"].table()
+        self.assertEqual("load", g.click("CONNECTION", 2))
+        self.assertIsNone(run.PeekPendingSelection())
+        self.assertEqual("error", g.click("CONNECTION", 3))
+        self.assertEqual("empty", g.click("CONNECTION", 4))
+        self.assertNotIn("CBRRUN_MENU", env["menu_stack"])
+
+    def test_auto_venture_sp_mp_leui_and_difficulty_fallback(self):
+        for leui in (False, True):
+            for mp in (False, True):
+                for custom in (False, True):
+                    with self.subTest(leui=leui, mp=mp, custom=custom):
+                        env = self._start_menus("""
+                            menu("START_SP", button("NEW_GAME_BUTTON", "new"))
+                            menu("CONNECTION_NEWORSAVED", button("NEW_GAME_BUTTON", "host"),
+                                button("LOAD_BUTTON", "load"))
+                            difficulty(%s)
+                        """ % str(leui).lower())
+                        run, g = env["run"], env["g"]
+                        g.fromMultiPlayer = mp
+                        g.fromSinglePlayer = None if leui else not mp
+                        g.click("CONNECTION_NEWORSAVED" if mp else "START_SP", 1)
+                        if custom:
+                            run.OpenCustomMenu()
+                            run._state.customDraft.difficulty = 4
+                            run.ConfirmCustomRun()
+                        else:
+                            run.SelectPreset(2 if mp else 1, 2)
+                        g.open("CHARGEN_DIFFICULTY")
+                        self.assertEqual(2, len(g.calls))
+                        self.assertEqual("MP" if mp else "SP", g.calls[2].name)
+                        self.assertEqual(5 if custom else (4 if mp else 6), g.calls[2].diff)
+                        self.assertEqual("entering_world", run._state.pendingLaunchPhase)
+                        self.assertNotIn("CBRRUN_MENU", env["menu_stack"])
+                        run.ClearPendingForLoad()
+                        g.open("CHARGEN_DIFFICULTY")
+                        self.assertTrue(run._state.openedFromDiffFallback)
+                        self.assertIn("CBRRUN_MENU", env["menu_stack"])
+                        self.assertEqual(2, len(g.calls))
+                        run.SelectPreset(2, 2)
+                        self.assertEqual(3, len(g.calls))
+                        self.assertEqual(4, g.calls[3].diff)
+                        self.assertEqual("MP" if mp else "SP", g.calls[3].name)
+                        run.ResetHooks()
+                        self.assertIsNone(run._state.spVentureFn)
+                        self.assertIsNone(run._state.mpVentureFn)
+
+    def test_run_source_contains_no_cir_hook_names_even_in_comments(self):
+        source = (LUA_DIR / "CBRRUN.lua").read_text(encoding="utf-8")
+        for token in ("FLPRUI_", "OnNewGameButtonClick", "OnCreatePartyButtonClick",
+                      "OnImportCharacterButtonClick", "AcceptCharacter",
+                      "OnDoneButtonClick", "OnMainDoneButtonClick"):
+            self.assertNotIn(token, source)
+
+
     def test_menu_linked_list_hooks_classic_bypass_and_userdata_guards(self):
         env = _make_runtime()
         run, irn, lua, g = env["run"], env["irn"], env["lua"], env["g"]
@@ -1089,6 +1382,9 @@ class RunModesAndCertificatesTests(unittest.TestCase):
         run.ResetHooks()
         run.InstallMenuHooks()
         self.assertTrue(run["_state"]["hookedMenus"]["START"])
+        g["__fire_start_open"]()
+        self.assertIsNotNone(run.PeekPendingSelection())
+        run.OnGameDestroyed()  # The engine has now entered character generation.
         g["__fire_start_open"]()
         self.assertTrue(g["__start_open_called"])
         self.assertIsNone(run.PeekPendingSelection())
