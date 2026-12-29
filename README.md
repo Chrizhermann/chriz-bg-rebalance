@@ -1,7 +1,7 @@
 # BG Rebalance (`chriz-bg-rebalance`)
 
 Gameplay balance adjustments, spell and item fixes, True Time Stop, Round Clock, and
-class/kit revisions for **BG2:EE**, **EET**, **BG:EE/SoD**, and **IWD:EE** (**v0.8.22**).
+class/kit revisions for **BG2:EE**, **EET**, **BG:EE/SoD**, and **IWD:EE** (**v0.8.23**).
 Part of **[Chriz Easy BG](https://bg.chrizfader.org/collection)**.
 
 **[Rules & Balance](https://bg.chrizfader.org/rules)** · **[Chriz Easy BG](https://bg.chrizfader.org/collection)** · **[Latest Release](https://github.com/Chrizhermann/chriz-bg-rebalance/releases/latest)**
@@ -123,7 +123,7 @@ Install either standalone package *or* the matching component in the full instal
 | 340 | Cross-cutting | Chris Revisions: Aid, Luck, Bless, Chaotic Commands, Prayer & Recitation |
 | 360 | Cross-cutting | EEex True Time Stop – fair Haste & Slow (2.7.3.0; standalone ZIP available) |
 | 361 | Cross-cutting | EEex Round Clock: credit world-time jumps toward personal cooldowns (standalone ZIP available) |
-| 370 | Cross-cutting | EEex Challenge Mode runtime (v0.8.22): live-toggleable 11+6+4 EEex tab, New Game Run Modes (*Chriz Challenge* Gold / *Adventurer's Run* Silver / *Custom Run*, Uncharted vs Classic, native `GUICREDT` UI), Honestman Ironman backups/journal, Run Certificates (`HTML` + `JSON`), Bug Emergency Console counter, trap/Skull Trap/Wish/Time Stop/combat-reform/Balthazar enforcement |
+| 370 | Cross-cutting | EEex Challenge Mode runtime (v0.8.23): live-toggleable 11+6+4 EEex tab, New Game Run Modes (*Chriz Challenge* Gold / *Adventurer's Run* Silver / *Custom Run*, Uncharted vs Classic, automatic difficulty confirmation after choosing a run on the default EET, SoD-style, LeUI, Infinity UI++ and Dragonspear UI++ start screens), Honestman Ironman backups/journal, Run Certificates (`HTML` + `JSON`), Bug Emergency Console counter, trap/Skull Trap/Wish/Time Stop/combat-reform/Balthazar enforcement |
 | 371 | Cross-cutting | Challenge Mode arrow rebalance & scarcity: tactical 3d6 Arrows of Detonation (`AROW06`) and scarce, earned Arrows of Dispelling (`AROW07`) |
 | 400–409 | Class & kit | Cleric of Tempus: weapon training (`400`), Holy Power (`401`–`403`), Chaos of Battle (`404`), Divination toll (`405`), specialization APR (`406`/`407`/`409`), descriptions (`408`) |
 | 410 | Class & kit | Druids: axes & short bows; fighter/druids also long bows |
