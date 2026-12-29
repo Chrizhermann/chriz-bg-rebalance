@@ -1283,17 +1283,20 @@ function CBRRUN.InstallMenuHooks()
     local st, cache = CBRRUN._state, {}
     -- Dragonspear redirects START_SP to START. Its actionless stub must not
     -- suppress the real buttons. Keep the result across repeat installations.
-    for _, menuName in ipairs({ "START_SP", "START", "CONNECTION", "CONNECTION_NEWORSAVED" }) do
+    for _, menuName in ipairs({ "START_SP", "START", "START_MAIN", "CONNECTION", "CONNECTION_NEWORSAVED" }) do
         local menu = _G.EEex_Menu_Find(menuName)
         if menu then
             local isStart = menuName == "START_SP" or menuName == "START"
-            if isStart then _wrapMenuOnOpen(menuName, menu, _onStartOpen) end
+            -- LeUI puts Continue and submenu navigation on the intermediate START_MAIN.
+            if isStart or menuName == "START_MAIN" then
+                _wrapMenuOnOpen(menuName, menu, _onStartOpen)
+            end
             for idx, item in ipairs(_iterMenuItems(menu)) do
                 if _isButtonItem(item) then
                     local role = _buttonRole(menuName, item, cache)
                     if role == "clear" then
                         _replaceItemAction(menuName, item, idx, _clearBeforeAction)
-                    elseif (role == "new" or (isStart and role == "import"))
+                    elseif menuName ~= "START_MAIN" and (role == "new" or (isStart and role == "import"))
                         and (menuName ~= "START" or not st.hasSpLaunch) then
                         local installed = _replaceItemAction(menuName, item, idx, _askBeforeLaunch)
                         if installed and menuName == "START_SP" and role == "new" then

@@ -731,6 +731,17 @@ class RunModesAndCertificatesTests(unittest.TestCase):
             self.assertIsNone(run._state.pendingLaunchPhase)
             self.assertFalse(run._state.classicBypass)
 
+    def test_leui_intermediate_start_main_only_clears_on_continue(self):
+        env = self._start_menus("""
+            menu("START_MAIN", button("NEW_GAME_BUTTON", "sub"), button("CONTINUE_BUTTON", "resume"))
+        """)
+        g, run = env["g"], env["run"]
+        self.assertEqual("sub", g.click("START_MAIN", 1))
+        self.assertNotIn("CBRRUN_MENU", env["menu_stack"])
+        run._state.pendingSelection = env["lua"].table()
+        self.assertEqual("resume", g.click("START_MAIN", 2))
+        self.assertIsNone(run.PeekPendingSelection())
+
     def test_first_eet_skin_frame_and_import_sound_order(self):
         env = self._start_menus("""
             function rgString(key) return key end
